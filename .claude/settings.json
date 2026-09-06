@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git *)",
+      "Bash(mvn *)",
+      "Bash(npm *)",
+      "Bash(pip *)",
+      "Bash(conda *)",
+      "Bash(python *)",
+      "Bash(uvicorn *)",
+      "Bash(pytest *)"
+    ],
+    "deny": [
+      "Read(.env)",
+      "Read(**/.env)",
+      "Read(**/application-dev.yml)",
+      "Read(**/application-prod.yml)"
+    ]
+  }
+}

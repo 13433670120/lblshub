@@ -1,0 +1,62 @@
+# ===== 通用 / OS / 编辑器 =====
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# ===== Java (backend-java) =====
+target/
+*.iml
+*.class
+*.jar
+*.war
+.classpath
+.project
+.settings/
+.factorypath
+.flattened-pom.xml
+
+# Spring 配置：忽略各环境 profile（含密钥），仅保留基础 application.yml
+application-*.yml
+!application.yml
+
+# ===== Python (ai-python-service) =====
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.so
+*.egg
+.env
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+chroma_db/
+
+# ===== Vue (frontend-vue3) =====
+node_modules/
+dist/
+.env.local
+.env.*.local
+.vite/
+coverage/
+*.tsbuildinfo
+.eslintcache
+.stylelintcache
+
+# ===== Claude Code =====
+.claude/sessions/
+.claude/cache/
