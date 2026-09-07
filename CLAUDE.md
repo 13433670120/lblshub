@@ -37,7 +37,7 @@
 - AI 应用框架：LangChain
 - 向量数据库：ChromaDB
 - LLM：DeepSeek（OpenAI 兼容接口）
-- 运行环境：Python 3.11 专属 conda 环境 ai-service
+- 运行环境：Python 3.11 专属 conda 环境 ai_log311
 - 依赖管理：requirements.txt
 - 能力来源：调用第三方 LLM 开放 API，无模型训练、无微调
 
@@ -75,7 +75,7 @@
 4. 禁止将 Python 代码写入 Java 项目目录，禁止 Java 内部实现大模型 RAG。
 5. 所有敏感信息：数据库密码、LLM API 密钥存放在 .env / application-dev.yml，禁止硬编码密钥，密钥文件禁止提交 git。
 6. 每次修改代码，尽量给出简短说明；生成接口同时输出请求响应示例。
-7. Python 侧使用 conda 环境 ai-service（Python 3.11），新增依赖写入 requirements.txt。
+7. Python 侧使用 conda 环境 ai_log311（Python 3.11），新增依赖写入 requirements.txt。
 8. Java 侧使用 Maven 管理依赖；前端使用 package.json 管理依赖。
 9. 数据库：PostgreSQL 业务库；向量库 ChromaDB 归 Python 服务管理。
 10. 做任务优先最小可用实现，不要一次性堆砌全部功能，迭代开发。

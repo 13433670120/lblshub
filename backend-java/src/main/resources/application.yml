@@ -1,0 +1,8 @@
+spring:
+  application:
+    name: backend-java
+  profiles:
+    active: dev
+
+server:
+  port: 8080
