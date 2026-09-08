@@ -1,3 +1,5 @@
+<!-- `setup` 是 Vue3 的语法糖，`<script setup>`里面的变量、函数，
+ **可以直接给 template 模板使用**，不需要额外 return -->
 <script setup lang="ts"></script>
 
 <template>

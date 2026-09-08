@@ -23,4 +23,5 @@ request.interceptors.response.use(
   (error) => Promise.reject(error)
 )
 
+// 把你配置好、装好了拦截器的 request 实例导出，供别的 vue 文件导入使用
 export default request
