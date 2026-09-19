@@ -3,6 +3,11 @@ spring:
     name: backend-java
   profiles:
     active: dev
+  sql:
+    init:
+      # 启动时自动执行 classpath:schema.sql 建表（脚本内用 IF NOT EXISTS 保证幂等）
+      mode: always
+      encoding: UTF-8
 
 server:
   port: 8080
