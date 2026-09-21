@@ -105,17 +105,20 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地一条**可�
 
 ## 数据库核心表设计
 
-业务库（PostgreSQL）5 张核心表：
+业务库（PostgreSQL）7 张核心表：
 
 | 表名 | 说明 |
 |------|------|
 | user | 用户表 |
-| dev_log | 开发日志表 |
-| tag | 标签/分类表 |
-| ai_chat_record | AI 对话记录表 |
-| knowledge_file | 知识库文档表 |
+| dev_log | 开发日志表（type 区分学习/开发/问题） |
+| tag | 标签表（纯标签，「分类」由 dev_log.type 承担） |
+| dev_log_tag | 日志-标签关联表（多对多中间表） |
+| session | AI 会话表（对话历史按会话聚合） |
+| ai_chat_record | AI 对话记录表（含 traceId + 可观测字段） |
+| knowledge_file | 知识库文档表（含解析状态、分块数、元数据过滤字段） |
 
 > 向量库 ChromaDB（collections）归 ai-python-service 管理，不进业务库。
+> RAGAS 评测集为 ai-python-service 侧 Git 管理的离线文件，不进业务库。
 
 ## 开发约束（必须遵守）
 

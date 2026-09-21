@@ -28,7 +28,7 @@
 
 ## 开发顺序
 
-基础工程底座 → 用户鉴权模块 → Knife4j 接口文档 → 核心业务 CRUD → 文件上传 → 收尾全量验证
+基础工程底座 → 用户鉴权模块 → Knife4j 接口文档 → 核心业务 CRUD（日志/标签 → 文档/会话/对话记录）→ 文件上传 → 收尾全量验证
 
 ---
 
@@ -112,24 +112,56 @@
 
 ---
 
-## 第4轮：核心业务表实体 + 标准 CRUD（4 个模块）
+## 第4轮：开发日志 + 标签 + 关联表（日志-标签多对多）
 
-任务：完成 4 个核心业务模块的完整增删改查。每个模块都含实体、Mapper、Service、Controller，完整增删改查 + 分页条件查询。
+任务：完成开发日志与标签两个模块的完整 CRUD，以及二者之间的多对多关联。这是核心业务里耦合最紧的一组，需一起开发并一起验证标签筛选。
 
 1. 开发日志模块 DevLog（表 dev_log）
-   - 字段：title、content、type（学习/开发/问题）、status、tagIds、userId
-   - 接口：新增、修改、删除、按 id 查询、分页查询（按用户、类型、时间范围筛选）
+   - 字段：title、content、type（学习/开发/问题）、status、userId
+   - 标签通过中间表 dev_log_tag 关联，新增/编辑日志时同步维护关联记录
+   - 接口：新增、修改、删除、按 id 查询、分页查询（按用户、类型、标签、时间范围筛选）
 
 2. 标签模块 Tag（表 tag）
    - 字段：name、userId
+   - 说明：tag 为纯标签表，「分类」由 dev_log.type 承担，勿混淆
    - 接口：新增、修改、删除、分页查询、按 id 查询
 
-3. 知识库文档模块 KnowledgeFile（表 knowledge_file）
-   - 字段：fileName、filePath、fileType、fileSize、status（待解析/解析中/已完成/失败）、userId
+3. 日志-标签关联表 DevLogTag（表 dev_log_tag）
+   - 字段：logId、tagId（logId + tagId 唯一约束）
+   - 说明：多对多中间表，随日志新增/编辑由 DevLog 模块维护，不单独暴露 CRUD 接口
+
+要求：
+
+- 所有实体继承 BaseEntity
+- 分页查询支持多条件筛选
+- 数据权限：用户只能操作自己的数据，通过当前登录 userId 过滤
+- Controller 层参数校验，所有接口需 token 鉴权
+- 统一返回 Result 格式，添加 Swagger 注解
+
+验证：
+
+- DevLog、Tag 增删改查各测一遍
+- 验证分页、条件筛选正常
+- 日志新增/编辑后 dev_log_tag 关联正确，按标签筛选日志生效
+- 换用户 token，查不到其他用户数据
+- 无 token 访问被拦截
+
+---
+
+## 第5轮：知识库文档 + AI 会话 + AI 对话记录
+
+任务：完成知识库文档、AI 会话、AI 对话记录三个模块的完整 CRUD，为阶段三 AI 服务与文件上传做准备。三个模块均为较简单的单表 CRUD。
+
+1. 知识库文档模块 KnowledgeFile（表 knowledge_file）
+   - 字段：fileName、filePath、fileType、fileSize、status（待解析/解析中/已完成/失败）、chunkCount（分块数）、errMsg（解析失败原因）、category（元数据过滤分类，可空）、userId
    - 接口：新增记录、修改状态、删除、分页查询、id 查询详情
 
-4. AI 对话记录模块 AiChatRecord（表 ai_chat_record）
-   - 字段：sessionId、query、answer、chatType、docId、userId
+2. AI 会话模块 Session（表 session）
+   - 字段：title（会话标题，默认取首条 query 截断）、userId
+   - 接口：创建会话、分页查询会话列表、删除会话
+
+3. AI 对话记录模块 AiChatRecord（表 ai_chat_record）
+   - 字段：sessionId（关联 session 表）、query、answer、chatType、docId、traceId（链路标识，阶段四落库）、traceInfo（JSON，存储查询/召回/重排/LLM 耗时与 token 用量，阶段四落库）、userId
    - 接口：新增记录、删除、分页查询历史、按会话 id 查询对话列表
 
 要求：
@@ -142,14 +174,14 @@
 
 验证：
 
-- 每个模块增删改查各测一遍
+- 三个模块增删改查各测一遍
 - 验证分页、条件筛选正常
 - 换用户 token，查不到其他用户数据
 - 无 token 访问被拦截
 
 ---
 
-## 第5轮：文件上传功能
+## 第6轮：文件上传功能
 
 任务：实现本地文件上传与管理，为后续 AI 解析文档做准备，暂不调用 Python AI 服务。
 
@@ -177,7 +209,7 @@
 
 ---
 
-## 第6轮：阶段二收尾 & 全量接口验证
+## 第7轮：阶段二收尾 & 全量接口验证
 
 任务：查漏补缺，完善规范，输出接口文档，确保阶段二完整可用。
 
@@ -199,7 +231,7 @@
 ## 阶段二完成标志
 
 - 用户注册登录、JWT 鉴权、权限拦截正常
-- 4 个核心业务模块（日志/标签/文档/对话记录）CRUD 完整可用
+- 5 个核心业务模块（日志/标签/文档/会话/对话记录）+ 日志-标签关联表 CRUD 完整可用
 - 文件上传功能正常，关联数据库记录
 - 统一返回、全局异常、Knife4j 接口文档齐全
 - 所有接口可通过 Postman 独立测试
