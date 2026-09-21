@@ -10,6 +10,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
 /**
  * 全局异常处理器，统一将异常转换为 Result 返回，避免异常堆栈直接暴露给前端。
@@ -51,6 +52,13 @@ public class GlobalExceptionHandler {
         return Result.fail(ResultCode.PARAM_ERROR.getCode(), message);
     }
 
+    /** 查询参数/路径参数类型不匹配（如 pageNum=abc） */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public Result<Void> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("参数类型不匹配：{}", e.getMessage());
+        return Result.fail(ResultCode.PARAM_ERROR.getCode(), "参数 " + e.getName() + " 格式不正确");
+    }
+
     /** 兜底异常，记录完整堆栈便于排查 */
     @ExceptionHandler(Exception.class)
     public Result<Void> handleException(Exception e) {
@@ -61,7 +69,15 @@ public class GlobalExceptionHandler {
     private String firstErrorMessage(java.util.List<FieldError> fieldErrors) {
         return fieldErrors.stream()
                 .findFirst()
-                .map(FieldError::getDefaultMessage)
+                .map(this::resolveMessage)
                 .orElse(ResultCode.PARAM_ERROR.getMessage());
+    }
+
+    /** 提取友好错误文案：类型转换失败（如 pageNum=abc）转中文提示，其余用校验注解自带文案 */
+    private String resolveMessage(FieldError error) {
+        if ("typeMismatch".equals(error.getCode())) {
+            return "参数 " + error.getField() + " 格式不正确";
+        }
+        return error.getDefaultMessage();
     }
 }
