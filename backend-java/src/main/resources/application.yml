@@ -11,3 +11,8 @@ spring:
 
 server:
   port: 8080
+
+# Knife4j / springdoc 接口文档配置
+springdoc:
+  # 只扫描 controller 包下的接口，避免未来其它包里的临时 @RestController 被误收录
+  packages-to-scan: com.devlog.controller

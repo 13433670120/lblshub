@@ -22,6 +22,8 @@
         <java.version>17</java.version>
         <jjwt.version>0.12.6</jjwt.version>
         <mybatis-plus.version>3.5.9</mybatis-plus.version>
+        <knife4j.version>4.5.0</knife4j.version>
+        <springdoc.version>2.7.0</springdoc.version>
     </properties>
 
     <dependencies>
@@ -39,6 +41,23 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- Knife4j 接口文档：SpringBoot3 必须用 openapi3-jakarta 这个 artifact -->
+        <dependency>
+            <groupId>com.github.xiaoymin</groupId>
+            <artifactId>knife4j-openapi3-jakarta-spring-boot-starter</artifactId>
+            <version>${knife4j.version}</version>
+        </dependency>
+
+        <!-- 显式覆盖 springdoc 版本：knife4j 4.5.0 自带 springdoc 2.3.0，
+             与 SpringBoot 3.4（Spring Framework 6.2）不兼容（ControllerAdviceBean 构造器移除）。
+             2.7.0 是官方标注支持 SpringBoot 3.4 的版本；2.8.x 引入的 /**/ 中间通配符会触发
+             PathPatternParser 报错，故锁定 2.7.0 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
 
         <!-- MyBatis-Plus：注意 SpringBoot3 必须用 -spring-boot3-starter 这个 artifact -->
