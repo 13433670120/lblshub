@@ -11,6 +11,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 
 /**
  * 全局异常处理器，统一将异常转换为 Result 返回，避免异常堆栈直接暴露给前端。
@@ -57,6 +58,13 @@ public class GlobalExceptionHandler {
     public Result<Void> handleTypeMismatch(MethodArgumentTypeMismatchException e) {
         log.warn("参数类型不匹配：{}", e.getMessage());
         return Result.fail(ResultCode.PARAM_ERROR.getCode(), "参数 " + e.getName() + " 格式不正确");
+    }
+
+    /** 文件上传超过系统硬上限（spring.servlet.multipart.max-file-size） */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public Result<Void> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException e) {
+        log.warn("上传文件超过系统限制：{}", e.getMessage());
+        return Result.fail(ResultCode.PARAM_ERROR.getCode(), "上传文件超过系统允许的最大限制");
     }
 
     /** 兜底异常，记录完整堆栈便于排查 */

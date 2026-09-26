@@ -20,7 +20,7 @@ public class KnowledgeFileVO {
     @Schema(description = "文件名")
     private String fileName;
 
-    @Schema(description = "文件存储路径")
+    @Schema(description = "文件存储路径（相对存储根目录 upload 的相对路径）")
     private String filePath;
 
     @Schema(description = "文件类型（扩展名）")

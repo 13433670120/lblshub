@@ -25,6 +25,9 @@ target/
 application-*.yml
 !application.yml
 
+# 文件上传目录（本地存储，勿提交）
+upload/
+
 # ===== Python (ai-python-service) =====
 __pycache__/
 *.pyc
