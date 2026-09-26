@@ -19,7 +19,7 @@ public class KnowledgeFileCreateDTO {
     @Size(max = 255, message = "文件名长度不能超过 255")
     private String fileName;
 
-    @Schema(description = "文件存储路径（可空，上传时由服务端生成）", example = "upload/2026/09/23/xxx.md")
+    @Schema(description = "文件存储路径：相对存储根目录 upload 的相对路径（可空，纯元数据记录可不传；文件由 /api/file/upload 上传后回填）", example = "2026/09/26/3f2c8a1b9d0e4f5a6b7c8d9e0f1a2b3c.pdf")
     @Size(max = 500, message = "文件路径长度不能超过 500")
     private String filePath;
 

@@ -47,7 +47,7 @@ public class FileController {
         return Result.success(fileService.upload(SecurityUtils.getCurrentUserId(), file, category));
     }
 
-    @Operation(summary = "删除文件", description = "删除本地文件并逻辑删除数据库记录。")
+    @Operation(summary = "删除文件", description = "删除本地文件并逻辑删除数据库记录（文件删除的标准入口；知识库模块的删除也会同步清理本地文件）。")
     @SecurityRequirement(name = Knife4jConfig.SECURITY_SCHEME_NAME)
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {

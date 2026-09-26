@@ -27,7 +27,7 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * 知识库文档模块接口：新增、解析状态回写、删除、分页、详情。
  */
-@Tag(name = "知识库文档模块", description = "知识库文档增删查、解析状态回写、分页筛选")
+@Tag(name = "知识库文档模块", description = "知识库文档元数据管理与解析状态回写：文档记录的增删查、解析状态/分块/失败原因回写、分页筛选。注意：本模块只操作元数据记录，不负责文件本身；文件上传与物理删除请使用「文件上传模块 /api/file」。")
 @RestController
 @RequestMapping("/api/knowledge-file")
 @RequiredArgsConstructor
@@ -35,7 +35,7 @@ public class KnowledgeFileController {
 
     private final KnowledgeFileService knowledgeFileService;
 
-    @Operation(summary = "新增文档记录", description = "新增知识库文档记录，status 不传默认待解析（PENDING）。")
+    @Operation(summary = "新增文档元数据记录", description = "新增一条知识库文档元数据记录，status 不传默认待解析（PENDING）。本接口不生成物理文件；如需上传文件并落库，请调用文件上传模块 POST /api/file/upload。filePath 可空（纯元数据记录），也可回填上传接口返回的相对路径。")
     @SecurityRequirement(name = Knife4jConfig.SECURITY_SCHEME_NAME)
     @PostMapping
     public Result<KnowledgeFileVO> create(@Valid @RequestBody KnowledgeFileCreateDTO dto) {
@@ -49,7 +49,7 @@ public class KnowledgeFileController {
         return Result.success(knowledgeFileService.updateStatus(SecurityUtils.getCurrentUserId(), id, dto));
     }
 
-    @Operation(summary = "删除文档", description = "逻辑删除知识库文档记录。")
+    @Operation(summary = "删除文档记录（含本地文件清理）", description = "逻辑删除知识库文档记录；若 filePath 指向 upload 目录下真实存在的文件，将一并尽力删除物理文件（删除失败仅告警、不影响记录删除）。若仅需删除文件，建议直接调用文件上传模块 DELETE /api/file/{id}。")
     @SecurityRequirement(name = Knife4jConfig.SECURITY_SCHEME_NAME)
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {

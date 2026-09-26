@@ -6,6 +6,7 @@ import com.devlog.entity.KnowledgeFile;
 import com.devlog.exception.BusinessException;
 import com.devlog.mapper.KnowledgeFileMapper;
 import com.devlog.service.FileService;
+import com.devlog.storage.LocalFileStorageService;
 import com.devlog.vo.KnowledgeFileVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -32,6 +33,7 @@ public class FileServiceImpl implements FileService {
 
     private final KnowledgeFileMapper knowledgeFileMapper;
     private final FileStorageProperties fileStorageProperties;
+    private final LocalFileStorageService localFileStorageService;
 
     @Override
     public KnowledgeFileVO upload(Long userId, MultipartFile file, String category) {
@@ -89,7 +91,7 @@ public class FileServiceImpl implements FileService {
         KnowledgeFile entity = getOwnedFile(userId, id);
         // 先逻辑删除数据库记录，再尽力删除本地文件；本地删除失败仅告警，不阻断
         knowledgeFileMapper.deleteById(entity.getId());
-        deleteLocalFile(entity.getFilePath());
+        localFileStorageService.deleteByRelativePath(entity.getFilePath());
     }
 
     /** 校验文件记录归属当前用户，返回文件记录 */
@@ -102,22 +104,6 @@ public class FileServiceImpl implements FileService {
             throw new BusinessException(ResultCode.FORBIDDEN, "无权操作该文件");
         }
         return entity;
-    }
-
-    /** 删除本地文件，删除失败仅告警（不影响数据库删除） */
-    private void deleteLocalFile(String relativePath) {
-        try {
-            Path baseDir = Paths.get(fileStorageProperties.getBaseDir()).toAbsolutePath().normalize();
-            Path target = baseDir.resolve(relativePath).normalize();
-            // 防御：解析后的路径必须仍位于存储根目录内，避免路径穿越误删其它文件
-            if (!target.startsWith(baseDir)) {
-                log.warn("跳过删除，文件路径越界：{}", relativePath);
-                return;
-            }
-            Files.deleteIfExists(target);
-        } catch (IOException e) {
-            log.warn("本地文件删除失败：{}", relativePath, e);
-        }
     }
 
     /** 去掉文件名里的路径前缀（浏览器可能传 C:\fakepath\xxx.pdf） */

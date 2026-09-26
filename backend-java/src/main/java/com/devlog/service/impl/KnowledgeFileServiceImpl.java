@@ -11,8 +11,10 @@ import com.devlog.entity.KnowledgeFile;
 import com.devlog.exception.BusinessException;
 import com.devlog.mapper.KnowledgeFileMapper;
 import com.devlog.service.KnowledgeFileService;
+import com.devlog.storage.LocalFileStorageService;
 import com.devlog.vo.KnowledgeFileVO;
 import com.devlog.vo.PageResult;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -20,7 +22,10 @@ import org.springframework.util.StringUtils;
  * 知识库文档服务实现。
  */
 @Service
+@RequiredArgsConstructor
 public class KnowledgeFileServiceImpl extends ServiceImpl<KnowledgeFileMapper, KnowledgeFile> implements KnowledgeFileService {
+
+    private final LocalFileStorageService localFileStorageService;
 
     @Override
     public KnowledgeFileVO create(Long userId, KnowledgeFileCreateDTO dto) {
@@ -58,7 +63,10 @@ public class KnowledgeFileServiceImpl extends ServiceImpl<KnowledgeFileMapper, K
     @Override
     public void delete(Long userId, Long id) {
         KnowledgeFile file = getOwnedFile(userId, id);
+        String filePath = file.getFilePath();
+        // 先逻辑删库（source of truth），再尽力删除本地物理文件；本地删除失败仅告警不阻断
         removeById(file.getId());
+        localFileStorageService.deleteByRelativePath(filePath);
     }
 
     @Override
