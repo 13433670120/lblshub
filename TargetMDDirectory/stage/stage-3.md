@@ -20,7 +20,7 @@
 - 阶段二已完成：Java 后端 CRUD 全链路可用（用户鉴权、日志/标签/文档/对话记录 CRUD、文件上传）
 - conda 环境 `ai_log311`（Python 3.11）已创建，requirements.txt 就位
 - `.env` 已配置 DeepSeek API Key（LLM_API_KEY / LLM_BASE_URL）
-- 本地模型 BAAI/bge-m3、BAAI/bge-reranker-v2-m3 已下载（国内可用 HuggingFace 镜像 hf-mirror.com）
+- 本地模型 BAAI/bge-m3、BAAI/bge-reranker-v2-m3 已下载到 `D:\Python\models\`（国内镜像 hf-mirror.com；下载命令用 `hf download`，需 `HF_HUB_DISABLE_XET=1` + `--exclude "*.DS_Store"`）
 - Redis 环境可本地启动或 Docker 启动（第 7 轮用到）
 
 ## 阶段三总目标
@@ -98,7 +98,8 @@
 要求：
 
 - 模型懒加载：服务启动不加载，首次调用才加载
-- 模型下载方式（HuggingFace 国内镜像 hf-mirror.com）写入注释或 README
+- 模型按 fp16/bf16 加载，目标设备 CUDA（GPU），降低显存与系统内存占用（本机 RTX 5060 8G 显存，两模型 fp16 合计约 2G）
+- 模型下载方式（HuggingFace 国内镜像 hf-mirror.com）写入注释或 README；本地路径 `D:\Python\models\` 走配置，不联网重复下载
 - ChromaDB 本地持久化路径走配置（CHROMA_DB_PATH）
 
 验证：
