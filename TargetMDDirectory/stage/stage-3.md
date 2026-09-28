@@ -27,21 +27,21 @@
 
 只操作 ai-python-service 模块，完成企业级检索主线 + 5 条 AI 功能链路 + 评估调优闭环 + 工程治理，全部能力通过 REST 接口对外暴露（供阶段四 Java 侧 WebClient 调用）。
 
-最终输出：一条「可评估、可调优」的检索链路（混合检索 + 重排 + RAGAS 评估），外加生产级工程治理（可观测、缓存、限流降级、配置化）。
+最终输出：一条「可评估、可调优」的检索链路（混合检索 + 重排 + RAGAS 评估），外加生产级工程治理（可观测、缓存、降级、配置化）。
 
 ## 开发顺序
 
-基础设施 → 检索链路 → LangGraph 意图路由 → RAGAS 评估调优 → 工程治理（可观测+配置化 → 缓存+限流降级）
+基础设施 → 检索链路 → LangGraph 意图路由 → RAGAS 评估调优 → 工程治理（可观测+配置化 → 缓存+降级）
 
 对应 CLAUDE.md 开发顺序的 2.1 ~ 2.5 五个子步骤：
 
 | 轮次 | 对应 CLAUDE.md | 内容 |
 |------|---------------|------|
 | 第 1~2 轮 | 2.1 基础设施 | 工程骨架、配置化底座、LLM 可插拔、Embedding/Rerank 本地部署、ChromaDB |
-| 第 3 轮 | 2.2 检索链路 | 混合检索 + RRF + 重排 + 查询改写 + 分块 |
+| 第 3 轮 | 2.2 检索链路 | 混合检索 + RRF + 重排（核心基线） |
 | 第 4 轮 | 2.3 意图路由 | LangGraph 编排 5 条功能链路 + SSE 流式 |
 | 第 5 轮 | 2.4 评估调优 | RAGAS 评测集 + 指标对比表 |
-| 第 6~7 轮 | 2.5 工程治理 | 可观测 + 配置化 → 语义/Redis 缓存 + 限流降级 |
+| 第 6~7 轮 | 2.5 工程治理 | 可观测 + 配置化 → Redis 缓存 + 降级 |
 
 
 ---
@@ -63,7 +63,7 @@
    ├── workflow/          # LangGraph 编排、意图路由、5 条链路
    ├── services/          # 各 AI 功能业务逻辑
    ├── evaluation/        # RAGAS 评估（评测集 + 脚本）
-   └── utils/             # traceId、缓存、限流、降级
+   └── utils/             # traceId、缓存、降级
    ```
 2. 配置管理 `config.py`：pydantic-settings 读取 `.env` 与 `config.yaml`，统一管理 LLM（base_url / api_key / model / temperature）、ChromaDB 路径、检索参数（top_k / rerank_top_n / chunk_size / chunk_overlap）等，全部外置不硬编码
 3. LLM 可插拔封装 `core/llm.py`：统一 LLMClient 抽象（chat / stream_chat），基于 OpenAI 兼容协议实现，切换 DeepSeek / Claude 等只需改配置
@@ -116,18 +116,17 @@
 
 需要完成：
 
-1. 分块 `retrieval/chunking.py`：递归分块（默认）+ 父子分块（小粒度建索引、命中返回父级大块），分块大小走配置
-2. 查询改写 `retrieval/query_rewrite.py`：用 LLM 将口语化查询改写为检索友好 query（可选 HyDE）
-3. BM25 稀疏检索 `retrieval/bm25.py`：rank_bm25 自建内存关键词索引
-4. 向量检索：复用第 2 轮 embedding + ChromaDB
-5. RRF 融合 `retrieval/fusion.py`：自实现 Reciprocal Rank Fusion
-6. 重排：复用第 2 轮 reranker（粗排 top-30 → 精排 top-5）
-7. 元数据过滤：tag / 分类 / 时间范围
-8. 组装 `retrieval/retriever.py`：对外暴露 retrieve(query) → 带溯源（source、score）的文档列表
+1. 分块 `retrieval/chunking.py`：递归固定大小分块（chunk_size + chunk_overlap 走配置）
+2. BM25 稀疏检索 `retrieval/bm25.py`：rank_bm25 自建内存关键词索引
+3. 向量检索：复用第 2 轮 embedding + ChromaDB
+4. RRF 融合 `retrieval/fusion.py`：自实现 Reciprocal Rank Fusion
+5. 重排：复用第 2 轮 reranker（粗排 top-30 → 精排 top-5）
+6. 元数据过滤：tag / 分类 / 时间范围
+7. 组装 `retrieval/retriever.py`：对外暴露 retrieve(query) → 带溯源（source、score）的文档列表
 
 要求：
 
-- 双路召回、改写、重排均可独立开关，便于评估逐项对比（基线向量 → +BM25 → +改写 → +重排）
+- 双路召回、重排均可独立开关，便于评估逐项对比（基线向量 → +BM25 → +重排）
 - 每个环节记录耗时，为第 6 轮 traceId 可观测预留
 - 参数（top_k、rerank_top_n、chunk_size、融合权重）全部走配置
 
@@ -135,7 +134,6 @@
 
 - 用几条真实日志提问，对比纯向量 vs 混合检索的命中差异
 - 重排后相关文档排序提升
-- 查询改写后口语化问题召回改善
 
 
 ---
@@ -174,15 +172,16 @@
 
 ## 第5轮：RAGAS 评估调优闭环（最反内卷的亮点）
 
-任务：搭建评测闭环，用数据证明检索优化收益，实现数据驱动调参。
+任务：搭建评测闭环，用数据证明检索优化收益，实现数据驱动调参。基线不达标时按需开启进阶优化（查询改写、父子分块）。
 
 需要完成：
 
 1. 评测集 `evaluation/dataset/`：构造约 50 组「问题 + 标准答案 + 相关文档」基准集，纳入 Git 版本管理
 2. 评估脚本 `evaluation/evaluate.py`：跑 RAGAS 指标——忠实度、答案相关性、上下文召回、检索命中率 Hit Rate@K、MRR
-3. 指标对比表：基线（纯向量）→ +混合检索 → +查询改写 → +重排，逐步开启开关输出对比
+3. 指标对比表：基线（纯向量）→ +混合检索 → +重排，逐步开启开关输出对比
 4. 数据驱动调参：基于指标调整 top_k、chunk_size、rerank_top_n 等，记录最优配置
-5. requirements.txt 补充：ragas
+5. 进阶优化（按需，评测不达标再上）：查询改写 `retrieval/query_rewrite.py`（LLM 改写口语化查询）、父子分块（小粒度建索引、命中返回父级大块），开启后补一列对比指标
+6. requirements.txt 补充：ragas
 
 要求：
 
@@ -221,28 +220,24 @@
 
 ---
 
-## 第7轮：工程治理（重）—— 语义缓存 / Redis 缓存 + 限流降级超时
+## 第7轮：工程治理（重）—— Redis 结果缓存 + LLM 降级
 
-任务：多级缓存 + 限流降级超时，完成生产级稳定性保障。
+任务：结果缓存 + LLM 降级，完成生产级稳定性保障。
 
 需要完成：
 
-1. 语义缓存 `utils/cache.py`：复用 embedding 向量匹配相似问题，命中直接返回历史答案不调 LLM（相似度阈值可配）
-2. Redis 结果缓存：热点问题缓存，降低 API 成本与响应延迟
-3. 限流 `utils/rate_limit.py`：令牌桶算法，防突发请求打满 API 配额
-4. 降级 `utils/fallback.py`：LLM 超时 / 报错自动降级返回检索结果或兜底提示
-5. 超时控制：查询 / 召回 / LLM 分阶段设置超时
-6. requirements.txt 补充：redis
+1. Redis 结果缓存 `utils/cache.py`：热点问题缓存，降低 API 成本与响应延迟
+2. 降级 `utils/fallback.py`：LLM 超时 / 报错自动降级返回检索结果或兜底提示
+3. requirements.txt 补充：redis
 
 要求：
 
-- 语义缓存阈值走配置，注明「成本 vs 准确率」权衡（阈值太松会返回不准旧答案，是面试可讲的点）
 - LLM 降级后仍返回可用结果（检索结果 / 兜底提示），不抛 500
+- 缓存 key 设计清晰（按问题 + 检索参数区分），避免返回过期 / 错配结果
 
 验证：
 
-- 相同 / 相似问题第二次命中缓存，不消耗 token
-- 限流触发返回明确提示
+- 相同问题第二次命中缓存，不消耗 token
 - 模拟 LLM 超时，自动降级返回检索结果
 
 
@@ -254,7 +249,7 @@
 - 混合检索链路完整（BM25 + 向量 + RRF 融合 + 重排 + 查询改写 + 分块 + 元数据过滤）
 - RAGAS 评测集 + 指标对比表，能证明检索优化收益
 - 全链路 traceId 可观测、配置化全面落地
-- 语义缓存 / Redis 缓存 / 限流 / 降级 / 超时齐备
+- Redis 结果缓存 / LLM 降级齐备
 - 所有能力通过 REST 接口暴露，可供阶段四 Java 侧 WebClient 调用
 
 完成后即可进入阶段四：跨服务联调（Java WebClient 调用 Python AI 服务）。
