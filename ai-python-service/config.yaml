@@ -1,0 +1,43 @@
+# =============================================================================
+# config.yaml —— 非敏感结构化配置（默认值）
+#
+# 约定：
+#   - 敏感信息（LLM API Key）禁止写在这里，统一走 .env（已 gitignore）。
+#   - 本文件纳入 Git 版本管理，用于承载「可调优、可对比」的业务参数。
+#   - 优先级：环境变量 / .env  >  config.yaml  >  代码内置默认值
+#
+# 第 6 轮「配置化全面落地」会在此基础上扩充 Prompt 模板等，支持改配置不重启。
+# =============================================================================
+
+llm:
+  model: deepseek-chat        # OpenAI 兼容模型名，切换 DeepSeek / Claude 等只改这里
+  temperature: 0.7
+  max_tokens: 2048
+  timeout: 60                 # 单次请求超时（秒）
+
+chroma:
+  collection_name: dev_log_knowledge   # 向量集合名
+
+# 检索链路参数（第 3 轮混合检索 + RRF 融合 + 重排使用）
+retrieval:
+  top_k: 5                    # 最终返回给 LLM 的文档数
+  recall_top_n: 30            # 粗排召回条数（喂给重排器）
+  rerank_top_n: 5             # 重排后精排返回条数
+  chunk_size: 500             # 分块大小（字符）
+  chunk_overlap: 50           # 分块重叠（字符）
+  bm25_weight: 0.5            # RRF 融合中 BM25 路权重
+  vector_weight: 0.5          # RRF 融合中向量路权重
+
+# 本地 Embedding / Rerank 模型（第 2 轮使用，路径走配置不联网重复下载）
+models:
+  embedding_model_name: BAAI/bge-m3
+  embedding_model_path: D:/Python/models/bge-m3
+  reranker_model_name: BAAI/bge-reranker-v2-m3
+  reranker_model_path: D:/Python/models/bge-reranker-v2-m3
+  device: cuda                # 目标设备：cuda / cpu
+  dtype: fp16                 # 加载精度：fp16 / bf16
+
+service:
+  host: 0.0.0.0
+  port: 8000
+  log_level: INFO
