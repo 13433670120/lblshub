@@ -1,0 +1,185 @@
+"""ChromaDB 向量库封装。
+
+职责：封装 ChromaDB 本地持久化向量库，提供 collection 管理、文档增删、
+向量检索（top_k）、元数据过滤（tag / 分类 / 时间），供第 3 轮混合检索复用。
+
+设计要点（遵守 stage-3 第 2 轮要求）：
+
+- 本地持久化路径走配置 ``chroma.persist_dir``（.env 的 CHROMA_DB_PATH 可覆盖）。
+- 向量空间用 cosine（bge-m3 向量已归一化，cosine 与内积等价且更直观）。
+- 元数据字段约定（供第 3 轮检索 / 第 4 轮知识库入库统一使用）：
+
+    + tag         标签（字符串，单标签；多标签用 $in，见 build_metadata_filter）
+    + log_type    分类 / 类型（对应 dev_log.type：学习 / 开发 / 问题）
+    + timestamp   时间戳（epoch 秒，int，用于时间范围过滤 $gte / $lte）
+
+用法：
+    from app.retrieval.vector_store import get_vector_store
+
+    store = get_vector_store()
+    store.add(ids=["d1"], documents=["文本"], embeddings=[[0.1, 0.2, ...]],
+              metadatas=[{"tag": "java", "log_type": "开发", "timestamp": 1700000000}])
+    hits = store.query([0.1, 0.2, ...], top_k=5, where=build_metadata_filter(tags=["java"]))
+"""
+from __future__ import annotations
+
+import logging
+from functools import lru_cache
+
+import chromadb
+from chromadb.config import Settings as ChromaSettings
+
+from app.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+# 元数据字段名常量（入库与过滤统一引用，避免魔法字符串）
+FIELD_TAG = "tag"
+FIELD_TYPE = "log_type"
+FIELD_TIMESTAMP = "timestamp"
+
+
+def build_metadata_filter(
+    tags: list[str] | None = None,
+    log_type: str | None = None,
+    start_time: int | None = None,
+    end_time: int | None = None,
+) -> dict | None:
+    """构造 ChromaDB ``where`` 过滤条件（tag / 分类 / 时间范围）。
+
+    - tags: 多个标签之间为「或」关系（$in）；None 表示不过滤标签。
+    - log_type: 精确匹配单个分类。
+    - start_time / end_time: epoch 秒，闭区间 [$gte, $lte]，与 timestamp 字段比较。
+
+    全部为 None 时返回 None（不过滤）。返回的 dict 可直接传给 VectorStore.query 的 where。
+    """
+    clauses: list[dict] = []
+
+    if tags:
+        clauses.append({FIELD_TAG: tags[0]} if len(tags) == 1 else {FIELD_TAG: {"$in": list(tags)}})
+    if log_type:
+        clauses.append({FIELD_TYPE: log_type})
+
+    time_clause: dict = {}
+    if start_time is not None:
+        time_clause["$gte"] = start_time
+    if end_time is not None:
+        time_clause["$lte"] = end_time
+    if time_clause:
+        clauses.append({FIELD_TIMESTAMP: time_clause})
+
+    if not clauses:
+        return None
+    if len(clauses) == 1:
+        return clauses[0]
+    return {"$and": clauses}
+
+
+class VectorStore:
+    """ChromaDB 向量库封装（懒加载客户端 + collection）。"""
+
+    def __init__(self) -> None:
+        cfg = get_settings().chroma
+        self._persist_dir = cfg.persist_dir
+        self._collection_name = cfg.collection_name
+        self._client: chromadb.ClientAPI | None = None
+        self._collection = None
+
+    def _ensure_collection(self):
+        """惰性创建客户端与 collection（get_or_create，幂等）。"""
+        if self._collection is None:
+            # anonymized_telemetry=False：关闭 chromadb 遥测，避免启动时联网
+            self._client = chromadb.PersistentClient(
+                path=self._persist_dir,
+                settings=ChromaSettings(anonymized_telemetry=False),
+            )
+            self._collection = self._client.get_or_create_collection(
+                name=self._collection_name,
+                metadata={"hnsw:space": "cosine"},
+            )
+            logger.info(
+                "已连接 ChromaDB collection=%s（persist_dir=%s）",
+                self._collection_name, self._persist_dir,
+            )
+        return self._collection
+
+    def add(
+        self,
+        ids: list[str],
+        documents: list[str],
+        embeddings: list[list[float]],
+        metadatas: list[dict] | None = None,
+    ) -> None:
+        """批量写入文档向量（新增）。ids / documents / embeddings 长度需一致。"""
+        if not ids:
+            return
+        self._ensure_collection().add(
+            ids=ids,
+            documents=documents,
+            embeddings=embeddings,
+            metadatas=metadatas,
+        )
+
+    def delete(self, ids: list[str] | None = None, where: dict | None = None) -> None:
+        """按 id 列表或 where 条件删除文档（二者至少提供一个）。"""
+        collection = self._ensure_collection()
+        if ids:
+            collection.delete(ids=ids)
+        elif where is not None:
+            collection.delete(where=where)
+
+    def query(
+        self,
+        query_embedding: list[float],
+        top_k: int | None = None,
+        where: dict | None = None,
+    ) -> list[dict]:
+        """向量检索（支持 top_k 与元数据过滤）。
+
+        返回：[{"id", "document", "metadata", "score"}, ...]
+        score 为余弦相似度（= 1 - cosine distance），越高越相关。
+        """
+        collection = self._ensure_collection()
+        n = top_k if top_k is not None else get_settings().retrieval.top_k
+
+        raw = collection.query(
+            query_embeddings=[query_embedding],
+            n_results=n,
+            where=where,
+            include=["documents", "metadatas", "distances"],
+        )
+
+        ids = raw.get("ids") or [[]]
+        documents = raw.get("documents") or [[]]
+        metadatas = raw.get("metadatas") or [[]]
+        distances = raw.get("distances") or [[]]
+
+        results: list[dict] = []
+        for i, doc_id in enumerate(ids[0] if ids else []):
+            dist = distances[0][i] if distances and distances[0] else None
+            results.append({
+                "id": doc_id,
+                "document": documents[0][i] if documents and documents[0] else None,
+                "metadata": metadatas[0][i] if metadatas and metadatas[0] else {},
+                "score": round(1 - dist, 6) if dist is not None else None,
+            })
+        return results
+
+    def count(self) -> int:
+        """返回 collection 当前文档数（调试 / 验证用）。"""
+        return self._ensure_collection().count()
+
+    def reset(self) -> None:
+        """清空 collection（仅测试 / 重建索引用，生产慎用）。"""
+        collection = self._ensure_collection()
+        if collection.count() > 0:
+            # 先取全部 id 再删，chromadb 无「清空」语义
+            all_ids = collection.get()["ids"]
+            if all_ids:
+                collection.delete(ids=all_ids)
+
+
+@lru_cache
+def get_vector_store() -> VectorStore:
+    """返回全局唯一 VectorStore（惰性初始化客户端与 collection）。"""
+    return VectorStore()

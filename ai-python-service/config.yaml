@@ -29,6 +29,10 @@ retrieval:
   vector_weight: 0.5          # RRF 融合中向量路权重
 
 # 本地 Embedding / Rerank 模型（第 2 轮使用，路径走配置不联网重复下载）
+# 下载方式（HuggingFace 国内镜像 hf-mirror.com，已下载到 D:/Python/models/，无需重复下载）：
+#   set HF_HUB_DISABLE_XET=1
+#   hf download BAAI/bge-m3 --local-dir D:/Python/models/bge-m3 --exclude "*.DS_Store"
+#   hf download BAAI/bge-reranker-v2-m3 --local-dir D:/Python/models/bge-reranker-v2-m3 --exclude "*.DS_Store"
 models:
   embedding_model_name: BAAI/bge-m3
   embedding_model_path: D:/Python/models/bge-m3
