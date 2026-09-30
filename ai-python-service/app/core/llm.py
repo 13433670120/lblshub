@@ -32,7 +32,7 @@ class LLMClient:
         self._temperature = cfg.temperature
         self._max_tokens = cfg.max_tokens
         self._timeout = cfg.timeout
-        # api_key 缺失时用占位符构造（便于本地单测），真实调用会由供应商返回鉴权错误
+        # api_key 缺失时用占位符构造（便于本地单测），openai SDK 对空字符串 api_key 可能在初始化时就抛异常
         self._client = OpenAI(
             api_key=cfg.api_key or "EMPTY",
             base_url=cfg.base_url,

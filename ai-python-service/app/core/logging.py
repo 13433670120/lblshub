@@ -17,6 +17,7 @@ def setup_logging(level: str = "INFO") -> None:
         handler = logging.StreamHandler()
         handler.setFormatter(logging.Formatter(LOG_FORMAT))
         root.addHandler(handler)
+    # `getattr(logging, xxx, logging.INFO)`：从 logging 模块取对应的级别常量；取不到就默认 INFO
     root.setLevel(getattr(logging, level.upper(), logging.INFO))
 
     # 静默第三方库的 INFO 日志（httpx/openai 请求日志较嘈杂），仅保留业务日志
