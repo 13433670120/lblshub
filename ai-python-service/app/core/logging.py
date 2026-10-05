@@ -12,6 +12,8 @@ LOG_FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 
 def setup_logging(level: str = "INFO") -> None:
     """初始化根日志器（幂等：已存在 handler 时不重复叠加）。"""
+    # `root.handlers` 是根 logger 挂载的处理器列表
+    # 如果根 logger 还没有任何 handler，才新建 handler
     root = logging.getLogger()
     if not root.handlers:
         handler = logging.StreamHandler()

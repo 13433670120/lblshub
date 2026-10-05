@@ -55,11 +55,13 @@ def build_metadata_filter(
     """
     clauses: list[dict] = []
 
+    # 单个例子：{"tag": "warning"}；多个例子：{"tag": {"$in": ["warning", "error", "info"]}}
     if tags:
         clauses.append({FIELD_TAG: tags[0]} if len(tags) == 1 else {FIELD_TAG: {"$in": list(tags)}})
     if log_type:
         clauses.append({FIELD_TYPE: log_type})
 
+    # {"timestamp": {"$gte":123, "$lte":456}}
     time_clause: dict = {}
     if start_time is not None:
         time_clause["$gte"] = start_time
@@ -73,6 +75,15 @@ def build_metadata_filter(
     if len(clauses) == 1:
         return clauses[0]
     return {"$and": clauses}
+    build_metadata_filter(tags=["error","warn"], log_type="app_log", start_time=1000, end_time=2000)
+    # # 返回例子
+    # {
+    #   "$and": [
+    #     {"tag": {"$in": ["error","warn"]}},
+    #     {"log_type": "app_log"},
+    #     {"timestamp": {"$gte":1000, "$lte":2000}}
+    #   ]
+    # }
 
 
 class VectorStore:
@@ -95,6 +106,7 @@ class VectorStore:
             )
             self._collection = self._client.get_or_create_collection(
                 name=self._collection_name,
+                # HNSW 是 ChromaDB 底层的 ANN 索引算法
                 metadata={"hnsw:space": "cosine"},
             )
             logger.info(
@@ -142,10 +154,15 @@ class VectorStore:
         collection = self._ensure_collection()
         n = top_k if top_k is not None else get_settings().retrieval.top_k
 
+        # Chroma 的`collection.query`原生就支持**批量查询**：
+        # 一次调用，可以同时传入 N 个不同的查询向量，一次性返回 N 组独立的召回结果
+        # 但是目前代码只是利用多查询的格式，来查询单个结果
+        # 所以query_embeddings=[query_embedding]
         raw = collection.query(
             query_embeddings=[query_embedding],
             n_results=n,
             where=where,
+            # 指定 Chroma 返回哪些附属数据；**默认不会返回 distances/documents，必须显式声明
             include=["documents", "metadatas", "distances"],
         )
 
@@ -155,6 +172,7 @@ class VectorStore:
         distances = raw.get("distances") or [[]]
 
         results: list[dict] = []
+        # `enumerate(列表)` 的语义，依次取出列表里的**下标 i**和**列表当前元素**
         for i, doc_id in enumerate(ids[0] if ids else []):
             dist = distances[0][i] if distances and distances[0] else None
             results.append({
@@ -164,6 +182,7 @@ class VectorStore:
                 "score": round(1 - dist, 6) if dist is not None else None,
             })
         return results
+        
 
     def count(self) -> int:
         """返回 collection 当前文档数（调试 / 验证用）。"""

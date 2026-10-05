@@ -72,7 +72,8 @@ class RerankerClient:
             top_n: 精排后返回的条数；None 表示返回全部（已按分数降序）
 
         返回：
-            [{"index": 原下标, "text": 文档, "score": 相关度 0~1}, ...]，按 score 降序。
+            [{"index": 文档在输入 docs 中的位置下标, "text": 文档, "score": 相关度 0~1}, ...]，按 score 降序。
+            index 只是「传入列表里的位置」，不是知识库文档 id；调用方（如检索链路）据此映射回自己的文档对象。
         """
         if not docs:
             return []
