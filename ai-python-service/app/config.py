@@ -55,6 +55,11 @@ class RetrievalSettings(BaseModel):
     chunk_overlap: int = 50
     bm25_weight: float = 0.5
     vector_weight: float = 0.5
+    rrf_k: int = 60
+    # 各环节开关：默认全开（混合检索 + 重排）；第 5 轮评估据此逐项对比
+    enable_vector: bool = True
+    enable_bm25: bool = True
+    enable_rerank: bool = True
 
 
 class ModelSettings(BaseModel):

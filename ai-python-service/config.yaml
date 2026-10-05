@@ -27,6 +27,10 @@ retrieval:
   chunk_overlap: 50           # 分块重叠（字符）
   bm25_weight: 0.5            # RRF 融合中 BM25 路权重
   vector_weight: 0.5          # RRF 融合中向量路权重
+  rrf_k: 60                   # RRF 平滑常数（越大排名差异越被压平）
+  enable_vector: true         # 向量召回开关（第 5 轮评估用）
+  enable_bm25: true           # BM25 召回开关（第 5 轮评估用）
+  enable_rerank: true         # 重排开关（第 5 轮评估用）
 
 # 本地 Embedding / Rerank 模型（第 2 轮使用，路径走配置不联网重复下载）
 # 下载方式（HuggingFace 国内镜像 hf-mirror.com，已下载到 D:/Python/models/，无需重复下载）：

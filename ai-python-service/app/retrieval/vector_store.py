@@ -75,15 +75,6 @@ def build_metadata_filter(
     if len(clauses) == 1:
         return clauses[0]
     return {"$and": clauses}
-    build_metadata_filter(tags=["error","warn"], log_type="app_log", start_time=1000, end_time=2000)
-    # # 返回例子
-    # {
-    #   "$and": [
-    #     {"tag": {"$in": ["error","warn"]}},
-    #     {"log_type": "app_log"},
-    #     {"timestamp": {"$gte":1000, "$lte":2000}}
-    #   ]
-    # }
 
 
 class VectorStore:
@@ -182,7 +173,26 @@ class VectorStore:
                 "score": round(1 - dist, 6) if dist is not None else None,
             })
         return results
-        
+
+    def get_all(self, where: dict | None = None) -> list[dict]:
+        """返回 collection 内全部文档（id / document / metadata），供 BM25 索引构建。
+
+        参数 where 可选，用于按元数据过滤；None 返回全部。
+        返回：[{"id", "document", "metadata"}, ...]
+        """
+        collection = self._ensure_collection()
+        raw = collection.get(where=where, include=["documents", "metadatas"])
+        ids = raw.get("ids") or []
+        documents = raw.get("documents") or []
+        metadatas = raw.get("metadatas") or []
+        return [
+            {
+                "id": ids[i],
+                "document": documents[i],
+                "metadata": metadatas[i] or {},
+            }
+            for i in range(len(ids))
+        ]
 
     def count(self) -> int:
         """返回 collection 当前文档数（调试 / 验证用）。"""
