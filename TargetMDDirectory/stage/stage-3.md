@@ -39,7 +39,8 @@
 |------|---------------|------|
 | 第 1~2 轮 | 2.1 基础设施 | 工程骨架、配置化底座、LLM 可插拔、Embedding/Rerank 本地部署、ChromaDB |
 | 第 3 轮 | 2.2 检索链路 | 混合检索 + RRF + 重排（核心基线） |
-| 第 4 轮 | 2.3 意图路由 | LangGraph 编排 5 条功能链路 + SSE 流式 |
+| 第 4A 轮 | 2.3 意图路由（上） | 5 条功能链路 + REST 接口 + SSE 流式 |
+| 第 4B 轮 | 2.3 意图路由（下） | LangGraph 意图路由 + 统一入口 /api/ai/chat |
 | 第 5 轮 | 2.4 评估调优 | RAGAS 评测集 + 指标对比表 |
 | 第 6~7 轮 | 2.5 工程治理 | 可观测 + 配置化 → Redis 缓存 + 降级 |
 
@@ -139,34 +140,57 @@
 
 ---
 
-## 第4轮：LangGraph 意图路由 + 5 条功能链路 + SSE 流式
+## 第4A轮：5 条功能链路 + REST 接口 + SSE 流式
 
-任务：用 LangGraph 编排统一入口 + 意图路由，落地 5 条功能链路，支持 SSE 流式输出。
+任务：落地 5 条功能链路的业务逻辑与对外 REST 接口，支持 SSE 流式输出。本轮暂不引入 LangGraph，用轻量 chatType 分派，为 4B 轮编排层打底。
 
 需要完成：
 
-1. 意图路由 `workflow/router.py`：LLM 分类为「知识问答 / 复盘总结 / 日志生成 / 代码分析 / 接口文档」5 类
-2. LangGraph 状态图 `workflow/graph.py`：StateGraph 定义节点与条件边，统一入口路由到对应链路
-3. 检索类链路（走第 3 轮检索链路）：
-   - 知识问答：检索 → LLM 生成（带引用溯源）
-   - 复盘总结：时间范围检索 → LLM 汇总周 / 月复盘
-4. 生成类链路（提示词工程 + LLM）：
-   - 日志生成、代码分析、接口文档生成
-5. SSE 流式输出：生成类与问答类均支持流式
-6. REST 接口（供 Java 调用）：统一入口 `/api/ai/chat`（chatType 字段路由），各功能独立接口
-7. requirements.txt 补充：langchain、langgraph
+1. Pydantic 校验层 `schemas/`：统一返回体 `Result[T]`（code / message / data）+ `ChatType` 枚举（knowledge_qa / summary / log_generate / code_analysis / api_doc）+ 5 类功能请求 / 响应模型
+2. 5 条功能链路 `services/`（纯函数、框架无关，供 4B 轮 LangGraph 节点复用）：
+   - 检索类（复用第 3 轮 `HybridRetriever.retrieve`）：
+     - 知识问答 `services/knowledge_qa.py`：检索 → LLM 生成（带引用溯源）
+     - 复盘总结 `services/summary.py`：时间范围检索 → LLM 汇总周 / 月复盘
+   - 生成类（提示词工程 + LLM）：
+     - 日志生成 `services/log_generate.py`、代码分析 `services/code_analysis.py`、接口文档生成 `services/api_doc.py`
+3. Prompt 模板外置到 config.yaml（新增 `prompts:` 段），不硬编码
+4. REST 接口（供 Java 调用）：独立接口 `/api/ai/knowledge-qa`、`/summary`、`/log-generate`、`/code-analysis`、`/api-doc`，统一返回体 + Pydantic 校验 + 异常处理
+5. SSE 流式端点（生成类 + 问答类）：`sse-starlette` + `LLMClient.stream_chat`
 
 要求：
 
-- LangChain 只做文档解析 / 分块 / Prompt 模板等工具活，核心检索链路保持手写（不依赖 RetrievalQA 一键封装）
 - 接口带输入 / 输出 Pydantic 校验，统一返回结构
 - 生成接口同时输出请求 / 响应示例（遵守 CLAUDE.md 第 6 条）
+- services 层与框架解耦，4B 轮只做编排不重写业务逻辑
 
 验证：
 
-- 5 类意图各测一遍，路由正确
-- 问答返回带溯源，复盘按时段检索
+- 5 类各测一遍，非流式返回正确；问答返回带引用溯源、复盘按时段检索
 - SSE 流式逐字输出正常
+
+
+---
+
+## 第4B轮：LangGraph 意图路由 + 统一入口
+
+任务：用 LangGraph 编排统一入口 + 意图路由，接入 4A 轮已完成的 5 条链路。
+
+需要完成：
+
+1. 意图路由 `workflow/router.py`：LLM 分类为「知识问答 / 复盘总结 / 日志生成 / 代码分析 / 接口文档」5 类，未显式指定 chatType 时调用
+2. LangGraph 状态图 `workflow/graph.py`：StateGraph 定义 `GraphState`（query / chatType / 检索结果 / 生成结果 / citations / 耗时），节点 classify → route → 5 链路节点 → end，条件边按意图分流
+3. 统一入口 `/api/ai/chat`：`chatType` 字段路由——显式指定直连对应链路，未指定走 LLM 意图分类
+4. requirements.txt 补充：langchain、langgraph
+
+要求：
+
+- LangChain 只做编排 / Prompt 模板等工具活，核心检索链路保持手写（不依赖 RetrievalQA 一键封装）
+- 图节点只编排调用 4A 轮 services，不重复业务逻辑
+
+验证：
+
+- 5 类意图各测一遍，显式 chatType 直连 + 未指定时意图分类命中均正确
+- 统一入口可用，SSE 流式经 graph 正常
 
 
 ---

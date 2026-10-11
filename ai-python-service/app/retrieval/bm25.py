@@ -101,7 +101,10 @@ class BM25Index:
         q_tokens = tokenize(query)
         if not q_tokens:
             return []
-
+        # `scores`是一个一维数组，**长度 = 索引中文档总数**
+        # `scores[i]` 就是**第 i 篇文档**针对当前 query 的 BM25 相关性分数，分数越高越相关
+        # get_scores 返回一个一维数组，长度 = 文档总数，其中 scores[i] 就是第 i 篇文档的 BM25 分数。
+        # 这里的顺序，就是 build 时 self._corpus 的顺序，也就是 self._docs 的顺序——三者同序
         scores = self._bm25.get_scores(q_tokens)
 
         # 打完后按分数降序，过滤 + 截断

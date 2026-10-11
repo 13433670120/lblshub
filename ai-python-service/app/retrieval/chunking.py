@@ -68,11 +68,16 @@ class TextChunker:
         return self._split_text(text, self._separators)
 
     def split_documents(self, texts: list[str]) -> list[dict]:
-        """批量分块，返回带 chunk_index 的字典列表（供入库 / 元数据记录用）。"""
+        """批量分块，返回带 chunk_index 的字典列表（供入库 / 元数据记录用）。
+
+        ``chunk_index`` 为「每篇源文档内」的块序号（从 0 起，每篇重置），
+        不是全局唯一标识；全局唯一性由入库层拼 ``id``（源 id + chunk_index）负责。
+        """
         chunks: list[dict] = []
         for text in texts:
-            for chunk in self.split_text(text):
-                chunks.append({"text": chunk, "chunk_index": len(chunks)})
+            pieces = self.split_text(text)
+            for j, chunk in enumerate(pieces):
+                chunks.append({"text": chunk, "chunk_index": j})
         return chunks
 
     # ------------------------------------------------------------------
@@ -104,6 +109,7 @@ class TextChunker:
             if not piece:
                 continue
             if len(piece) < self.chunk_size:
+                # 先把好的片段存起来，后续可以一起交给_merge_splits合并
                 good.append(piece)
             else:
                 # piece 仍超长：先合并并收尾之前攒的短片段，再递归处理该超长片段
