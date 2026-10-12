@@ -60,6 +60,28 @@ class RetrievalSettings(BaseModel):
     enable_vector: bool = True
     enable_bm25: bool = True
     enable_rerank: bool = True
+    # 复盘总结（第 4A 轮）：关闭重排、放宽返回条数以追求时间范围覆盖
+    summary_top_k: int = 20
+    summary_query: str = "开发日志 技术总结 问题复盘 学习笔记"
+
+
+class PromptSettings(BaseModel):
+    """5 条功能链路的 Prompt 模板（第 4A 轮，全部外置到 config.yaml，禁止硬编码）。
+
+    模板占位符用 ``{key}`` 表示，由 ``app.core.prompts.render_prompt`` 替换；
+    模板中其余花括号（如 JSON / 代码示例里的 {}）原样保留，不会被误替换。
+    """
+
+    knowledge_qa_system: str = ""
+    knowledge_qa_user: str = ""
+    summary_system: str = ""
+    summary_user: str = ""
+    log_generate_system: str = ""
+    log_generate_user: str = ""
+    code_analysis_system: str = ""
+    code_analysis_user: str = ""
+    api_doc_system: str = ""
+    api_doc_user: str = ""
 
 
 class ModelSettings(BaseModel):
@@ -91,6 +113,7 @@ class Settings(BaseModel):
     llm: LLMSettings = Field(default_factory=LLMSettings)
     chroma: ChromaSettings = Field(default_factory=ChromaSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
+    prompts: PromptSettings = Field(default_factory=PromptSettings)
     models: ModelSettings = Field(default_factory=ModelSettings)
     service: ServiceSettings = Field(default_factory=ServiceSettings)
 

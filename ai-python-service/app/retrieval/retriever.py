@@ -97,6 +97,7 @@ class HybridRetriever:
         log_type: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
+        top_k: int | None = None,
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
         enable_rerank: bool | None = None,
@@ -106,6 +107,7 @@ class HybridRetriever:
         参数：
             query: 查询文本
             tags / log_type / start_time / end_time: 元数据过滤（tag / 分类 / 时间范围）
+            top_k: 最终返回条数；None 表示走 config.yaml 的 retrieval.top_k
             enable_vector / enable_bm25 / enable_rerank: 各环节开关；
                 None 表示走 config.yaml 配置，传 True/False 可覆盖（供评估逐项对比）
 
@@ -117,6 +119,7 @@ class HybridRetriever:
             log_type=log_type,
             start_time=start_time,
             end_time=end_time,
+            top_k=top_k,
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
             enable_rerank=enable_rerank,
@@ -131,6 +134,7 @@ class HybridRetriever:
         log_type: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
+        top_k: int | None = None,
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
         enable_rerank: bool | None = None,
@@ -142,6 +146,7 @@ class HybridRetriever:
             log_type=log_type,
             start_time=start_time,
             end_time=end_time,
+            top_k=top_k,
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
             enable_rerank=enable_rerank,
@@ -175,6 +180,7 @@ class HybridRetriever:
         log_type: str | None,
         start_time: int | None,
         end_time: int | None,
+        top_k: int | None,
         enable_vector: bool | None,
         enable_bm25: bool | None,
         enable_rerank: bool | None,
@@ -185,6 +191,7 @@ class HybridRetriever:
         use_vector = cfg.enable_vector if enable_vector is None else enable_vector
         use_bm25 = cfg.enable_bm25 if enable_bm25 is None else enable_bm25
         use_rerank = cfg.enable_rerank if enable_rerank is None else enable_rerank
+        final_top_k = cfg.top_k if top_k is None else top_k
 
         # ChromaDB 的 where 过滤（向量路）+ 内存谓词（BM25 路），语义一致
         where = build_metadata_filter(
@@ -252,7 +259,7 @@ class HybridRetriever:
             timings["rerank"] = round((time.perf_counter() - t0) * 1000, 2)
 
         # 5. 最终截断 top_k
-        final = candidates[:cfg.top_k]
+        final = candidates[:final_top_k]
 
         logger.info(
             "retrieve 完成 query=%r 命中=%d 各环节耗时(ms)=%s",

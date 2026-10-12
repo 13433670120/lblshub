@@ -61,14 +61,13 @@ def build_metadata_filter(
     if log_type:
         clauses.append({FIELD_TYPE: log_type})
 
-    # {"timestamp": {"$gte":123, "$lte":456}}
-    time_clause: dict = {}
+    # 时间范围：$gte / $lte 各为独立的单操作符表达式（ChromaDB 要求每个表达式只能有一个操作符，
+    # 不能用 {"timestamp": {"$gte": a, "$lte": b}}，否则报 "exactly one operator"）。
+    # 两端都有时，靠末尾的 $and 合并成两个子表达式。
     if start_time is not None:
-        time_clause["$gte"] = start_time
+        clauses.append({FIELD_TIMESTAMP: {"$gte": start_time}})
     if end_time is not None:
-        time_clause["$lte"] = end_time
-    if time_clause:
-        clauses.append({FIELD_TIMESTAMP: time_clause})
+        clauses.append({FIELD_TIMESTAMP: {"$lte": end_time}})
 
     if not clauses:
         return None

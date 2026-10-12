@@ -1,0 +1,195 @@
+# Python AI 服务接口清单（阶段三第 4A 轮）
+
+> 阶段三第 4A 轮交付物：5 条 AI 功能链路的 REST 接口 + SSE 流式端点，供阶段四 Java WebClient 调用。
+> 在线文档：启动服务后访问 http://localhost:8000/docs（Swagger UI）。
+
+## 0. 通用约定
+
+### 0.1 服务与调用
+
+- 基础地址：`http://localhost:8000`
+- 请求体：`application/json`
+- 无鉴权（AI 服务对内网，鉴权由 Java 侧统一处理，见阶段四联调）
+
+### 0.2 统一返回体 `Result<T>`
+
+所有**非流式**接口统一返回：
+
+```json
+{ "code": 200, "message": "操作成功", "data": { } }
+```
+
+`code` 与 HTTP 状态语义对齐（与 Java 后端约定一致）：
+
+| code | 含义 |
+|------|------|
+| 200 | 成功 |
+| 400 | 参数错误（Pydantic 校验失败） |
+| 500 | 服务器内部错误（LLM / 检索异常） |
+
+### 0.3 SSE 流式事件约定
+
+流式接口（`/stream` 后缀）返回 `text/event-stream`，事件依次为：
+
+| event | data | 说明 |
+|-------|------|------|
+| `meta` | `{"period","start_time","end_time","focus"}` | 仅复盘流式，在 citations 前发送（回传最终生效时间范围） |
+| `citations` | `[{id, content, score, source, metadata}]` | 仅检索类（问答/复盘），在首个 delta 前发送 |
+| `delta` | `{"content": "增量文本"}` | LLM 逐 token 增量 |
+| `done` | `{"status": "ok"}` | 正常结束 |
+| `error` | `{"message": "错误信息"}` | 流式过程中出错 |
+
+---
+
+## 1. 知识库问答（检索类）
+
+`POST /api/ai/knowledge-qa`
+
+**请求**
+
+```json
+{
+  "query": "Java Stream 流式编程怎么用",
+  "tags": ["java"],
+  "log_type": "学习",
+  "start_time": 1750000000,
+  "end_time": 1760000000
+}
+```
+
+（`tags` / `log_type` / `start_time` / `end_time` 均可选，用于元数据过滤）
+
+**响应**
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "answer": "根据你的知识库，Java Stream 用于对集合做链式处理…… [1]",
+    "citations": [
+      {
+        "id": "log-java-stream-chunk0",
+        "content": "今天学习了 Java 8 的 Stream 流式编程……",
+        "score": 0.92,
+        "source": "vector+bm25",
+        "metadata": { "tag": "java", "log_type": "学习", "timestamp": 1750000000 }
+      }
+    ]
+  }
+}
+```
+
+**流式**：`POST /api/ai/knowledge-qa/stream`（请求体同上，返回 SSE：`citations` → 若干 `delta` → `done`）
+
+---
+
+## 2. 复盘总结（检索类）
+
+`POST /api/ai/summary`
+
+**请求**
+
+```json
+{ "period": "week", "focus": "Java", "tags": null, "log_type": null }
+```
+
+- `period`：`week`（近 7 天）/ `month`（近 30 天），默认 `week`
+- `focus`：复盘关注点（可选），传入后按关注点检索 + 生成，缺省用通用查询词
+- 也可显式传 `start_time` / `end_time`（epoch 秒）指定精确区间，优先于 `period`；`start_time > end_time` 会被拒绝（400）
+
+**响应**
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "summary": "## 技术成长总结\n……\n## 问题汇总\n……\n## 改进建议\n……",
+    "period": "week",
+    "start_time": 1750000000,
+    "end_time": 1750604800,
+    "citations": [ { "id": "...", "content": "...", "score": 0.8, "source": "bm25", "metadata": {} } ]
+  }
+}
+```
+
+**流式**：`POST /api/ai/summary/stream`（事件序列：`meta` → `citations` → 若干 `delta` → `done`）
+
+---
+
+## 3. 智能日志生成（生成类）
+
+`POST /api/ai/log-generate`
+
+**请求**
+
+```json
+{ "description": "今天写了用户登录接口，联调通过，踩了一个 JWT 过期时间配置的坑" }
+```
+
+**响应**
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "content": "## 工作内容\n1. 完成用户登录接口……\n## 技术点\n- JWT 鉴权……\n## 问题总结\n……\n## 后续计划\n……"
+  }
+}
+```
+
+**流式**：`POST /api/ai/log-generate/stream`
+
+---
+
+## 4. 代码问题分析（生成类）
+
+`POST /api/ai/code-analysis`
+
+**请求**
+
+```json
+{ "code": "java.lang.NullPointerException\n    at com.demo.UserService.login(UserService.java:42)" }
+```
+
+**响应**
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "content": "## 报错原因\n……\n## 问题定位\n……\n## 修复方案\n……\n## 规避建议\n……"
+  }
+}
+```
+
+**流式**：`POST /api/ai/code-analysis/stream`
+
+---
+
+## 5. 接口文档生成（生成类）
+
+`POST /api/ai/api-doc`
+
+**请求**
+
+```json
+{ "code": "GET /api/user/list?pageNum=1&pageSize=10 返回分页用户列表" }
+```
+
+**响应**
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "content": "## 功能说明\n……\n## 请求方式与路径\n……\n## 请求参数\n| 名称 | 类型 | 必填 | 说明 |\n……\n## 返回值\n……\n## 调用示例\n……"
+  }
+}
+```
+
+**流式**：`POST /api/ai/api-doc/stream`

@@ -1,0 +1,119 @@
+"""5 类功能链路的请求 / 响应模型 + ChatType 枚举（第 4A 轮）。
+
+- ``ChatType``：5 条链路类型枚举，4B 轮统一入口 ``/api/ai/chat`` 用它做显式路由。
+- 请求模型：带 Pydantic 校验（min_length / 类型 / 可选过滤条件 / 空白串 strip / 时间区间）。
+- 响应模型：检索类（问答 / 复盘）带 ``citations`` 引用溯源；生成类返回 ``content`` 文本。
+"""
+from __future__ import annotations
+
+from enum import Enum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, Field, StringConstraints, model_validator
+
+
+class ChatType(str, Enum):
+    """5 条功能链路类型。"""
+
+    knowledge_qa = "knowledge_qa"      # 知识库问答（检索类）
+    summary = "summary"                # 复盘总结（检索类）
+    log_generate = "log_generate"      # 智能日志生成（生成类）
+    code_analysis = "code_analysis"    # 代码问题分析（生成类）
+    api_doc = "api_doc"                # 接口文档生成（生成类）
+
+
+# ---------------------------------------------------------------------------
+# 请求模型
+# ---------------------------------------------------------------------------
+class KnowledgeQARequest(BaseModel):
+    """知识问答请求。"""
+
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] = Field(..., description="用户问题")
+    tags: list[str] | None = Field(default=None, description="标签过滤（可选，多标签为或关系）")
+    log_type: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="分类过滤：学习/开发/问题（可选）")
+    start_time: int | None = Field(default=None, description="起始时间戳（秒，可选）")
+    end_time: int | None = Field(default=None, description="结束时间戳（秒，可选）")
+
+
+class SummaryRequest(BaseModel):
+    """复盘总结请求。"""
+
+    period: Literal["week", "month"] = Field(default="week", description="复盘周期：周/月")
+    focus: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="复盘关注点（可选，缺省用通用查询词）")
+    start_time: int | None = Field(default=None, description="起始时间戳（秒，可选，缺省按 period 推算）")
+    end_time: int | None = Field(default=None, description="结束时间戳（秒，可选，缺省按 period 推算）")
+    tags: list[str] | None = Field(default=None, description="标签过滤（可选）")
+    log_type: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="分类过滤（可选）")
+
+    @model_validator(mode="after")
+    def check_time_range(self) -> "SummaryRequest":
+        if self.start_time is not None and self.end_time is not None and self.start_time > self.end_time:
+            raise ValueError("start_time 不能大于 end_time")
+        return self
+
+
+class LogGenerateRequest(BaseModel):
+    """智能日志生成请求。"""
+
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] = Field(..., description="简短工作描述")
+
+
+class CodeAnalysisRequest(BaseModel):
+    """代码问题分析请求。"""
+
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] = Field(..., description="报错信息 / 异常堆栈 / 问题代码")
+
+
+class ApiDocRequest(BaseModel):
+    """接口文档生成请求。"""
+
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] = Field(..., description="接口代码或描述文本")
+
+
+# ---------------------------------------------------------------------------
+# 响应模型
+# ---------------------------------------------------------------------------
+class Citation(BaseModel):
+    """单条引用溯源（检索命中的知识库片段）。"""
+
+    id: str | None = None
+    content: str | None = None
+    score: float | None = None
+    source: str | None = None          # 召回来源：vector / bm25 / vector+bm25
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeQAResponse(BaseModel):
+    """知识问答响应（answer + 引用溯源）。"""
+
+    answer: str
+    citations: list[Citation] = Field(default_factory=list)
+
+
+class SummaryResponse(BaseModel):
+    """复盘总结响应（summary + 时间范围 + 关注点 + 引用溯源）。"""
+
+    summary: str
+    period: str
+    start_time: int | None = None
+    end_time: int | None = None
+    focus: str | None = None
+    citations: list[Citation] = Field(default_factory=list)
+
+
+class LogGenerateResponse(BaseModel):
+    """智能日志生成响应。"""
+
+    content: str
+
+
+class CodeAnalysisResponse(BaseModel):
+    """代码问题分析响应。"""
+
+    content: str
+
+
+class ApiDocResponse(BaseModel):
+    """接口文档生成响应。"""
+
+    content: str

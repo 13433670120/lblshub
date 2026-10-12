@@ -1,0 +1,203 @@
+"""AI 功能 REST 接口（第 4A 轮）。
+
+对外暴露 5 条功能链路的非流式 + SSE 流式接口，供阶段四 Java WebClient 调用。
+
+- 非流式接口：统一返回体 ``Result[T]``（code / message / data）+ Pydantic 入参校验。
+- 流式接口：``sse-starlette`` 的 ``EventSourceResponse``，逐 token 推送。
+
+SSE 流式事件约定（客户端据此解析）：
+
+    + event=meta       data={period, start_time, end_time, focus}   （仅复盘；在 citations 前发送）
+    + event=citations  data=[引用溯源]   （仅检索类：问答 / 复盘；在首个 delta 前发送）
+    + event=delta      data={"content": 增量文本}
+    + event=done       data={"status":"ok"}
+    + event=error      data={"message": 错误信息}
+"""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterator
+
+from fastapi import APIRouter, HTTPException
+from sse_starlette.sse import EventSourceResponse
+
+from app.schemas.chat import (
+    ApiDocRequest,
+    ApiDocResponse,
+    CodeAnalysisRequest,
+    CodeAnalysisResponse,
+    KnowledgeQARequest,
+    KnowledgeQAResponse,
+    LogGenerateRequest,
+    LogGenerateResponse,
+    SummaryRequest,
+    SummaryResponse,
+)
+from app.schemas.common import Result
+from app.services import api_doc, code_analysis, knowledge_qa, log_generate, summary
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/ai", tags=["AI"])
+
+
+def _sse(event: str, data) -> dict:
+    """构造一条 SSE 事件（data 自动 JSON 序列化，供 EventSourceResponse 使用）。"""
+    return {"event": event, "data": json.dumps(data, ensure_ascii=False)}
+
+
+# ---------------------------------------------------------------------------
+# 知识问答（检索类）
+# ---------------------------------------------------------------------------
+@router.post("/knowledge-qa", response_model=Result[KnowledgeQAResponse])
+def knowledge_qa_endpoint(req: KnowledgeQARequest) -> Result[KnowledgeQAResponse]:
+    result = knowledge_qa.answer(
+        req.query,
+        tags=req.tags,
+        log_type=req.log_type,
+        start_time=req.start_time,
+        end_time=req.end_time,
+    )
+    return Result.ok(KnowledgeQAResponse(answer=result.answer, citations=result.citations))
+
+
+@router.post("/knowledge-qa/stream")
+def knowledge_qa_stream(req: KnowledgeQARequest) -> EventSourceResponse:
+    def gen() -> Iterator[dict]:
+        try:
+            citations, tokens = knowledge_qa.stream_answer(
+                req.query,
+                tags=req.tags,
+                log_type=req.log_type,
+                start_time=req.start_time,
+                end_time=req.end_time,
+            )
+            yield _sse("citations", citations)
+            for token in tokens:
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001 - 流式开始后无法返回 JSON，改用 error 事件
+            logger.exception("knowledge-qa 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 复盘总结（检索类）
+# ---------------------------------------------------------------------------
+@router.post("/summary", response_model=Result[SummaryResponse])
+def summary_endpoint(req: SummaryRequest) -> Result[SummaryResponse]:
+    try:
+        result = summary.summarize(
+            req.period,
+            tags=req.tags,
+            log_type=req.log_type,
+            start_time=req.start_time,
+            end_time=req.end_time,
+            focus=req.focus,
+        )
+    except ValueError as exc:
+        # 时间区间倒置等参数问题 -> HTTP 400 + 统一 Result（与全局校验 handler 对齐）
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Result.ok(
+        SummaryResponse(
+            summary=result.summary,
+            period=result.period,
+            start_time=result.start_time,
+            end_time=result.end_time,
+            focus=result.focus,
+            citations=result.citations,
+        )
+    )
+
+
+@router.post("/summary/stream")
+def summary_stream(req: SummaryRequest) -> EventSourceResponse:
+    def gen() -> Iterator[dict]:
+        try:
+            citations, tokens, meta = summary.stream_summary(
+                req.period,
+                tags=req.tags,
+                log_type=req.log_type,
+                start_time=req.start_time,
+                end_time=req.end_time,
+                focus=req.focus,
+            )
+            yield _sse("meta", meta)
+            yield _sse("citations", citations)
+            for token in tokens:
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("summary 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 智能日志生成（生成类）
+# ---------------------------------------------------------------------------
+@router.post("/log-generate", response_model=Result[LogGenerateResponse])
+def log_generate_endpoint(req: LogGenerateRequest) -> Result[LogGenerateResponse]:
+    return Result.ok(LogGenerateResponse(content=log_generate.generate(req.description)))
+
+
+@router.post("/log-generate/stream")
+def log_generate_stream(req: LogGenerateRequest) -> EventSourceResponse:
+    def gen() -> Iterator[dict]:
+        try:
+            for token in log_generate.stream_generate(req.description):
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("log-generate 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 代码问题分析（生成类）
+# ---------------------------------------------------------------------------
+@router.post("/code-analysis", response_model=Result[CodeAnalysisResponse])
+def code_analysis_endpoint(req: CodeAnalysisRequest) -> Result[CodeAnalysisResponse]:
+    return Result.ok(CodeAnalysisResponse(content=code_analysis.generate(req.code)))
+
+
+@router.post("/code-analysis/stream")
+def code_analysis_stream(req: CodeAnalysisRequest) -> EventSourceResponse:
+    def gen() -> Iterator[dict]:
+        try:
+            for token in code_analysis.stream_generate(req.code):
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("code-analysis 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 接口文档生成（生成类）
+# ---------------------------------------------------------------------------
+@router.post("/api-doc", response_model=Result[ApiDocResponse])
+def api_doc_endpoint(req: ApiDocRequest) -> Result[ApiDocResponse]:
+    return Result.ok(ApiDocResponse(content=api_doc.generate(req.code)))
+
+
+@router.post("/api-doc/stream")
+def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
+    def gen() -> Iterator[dict]:
+        try:
+            for token in api_doc.stream_generate(req.code):
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("api-doc 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
