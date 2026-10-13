@@ -64,6 +64,16 @@ class CodeAnalysisRequest(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] = Field(..., description="报错信息 / 异常堆栈 / 问题代码")
 
 
+class ErrorArchiveRequest(BaseModel):
+    """报错归档请求（分析确认后提交，复用分析阶段提取的元信息，不额外调 LLM）。"""
+
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] = Field(..., description="原始报错文本")
+    error_type: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="异常类型")
+    fingerprint: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="错误指纹")
+    root_cause: str | None = Field(default=None, description="根因")
+    solution: str | None = Field(default=None, description="解决方案")
+
+
 class ApiDocRequest(BaseModel):
     """接口文档生成请求。"""
 
@@ -107,10 +117,26 @@ class LogGenerateResponse(BaseModel):
     content: str
 
 
+class ErrorCase(BaseModel):
+    """一条历史报错案例（检索命中，带高频次数）。"""
+
+    error_type: str | None = None
+    fingerprint: str | None = None
+    count: int = 1
+    root_cause: str | None = None
+    solution: str | None = None
+    score: float | None = None
+
+
 class CodeAnalysisResponse(BaseModel):
-    """代码问题分析响应。"""
+    """代码问题分析响应（正文 + 提取元信息 + 历史案例）。"""
 
     content: str
+    error_type: str | None = None
+    fingerprint: str | None = None
+    root_cause: str | None = None
+    solution: str | None = None
+    related_errors: list[ErrorCase] = Field(default_factory=list)
 
 
 class ApiDocResponse(BaseModel):

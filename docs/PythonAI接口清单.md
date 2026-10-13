@@ -33,7 +33,8 @@
 
 | event | data | 说明 |
 |-------|------|------|
-| `meta` | `{"period","start_time","end_time","focus"}` | 仅复盘流式，在 citations 前发送（回传最终生效时间范围） |
+| `meta` | `{...}` | 复盘=时间范围；代码分析=提取的 error_type/fingerprint 等 |
+| `related_errors` | `[{error_type, fingerprint, count, ...}]` | 仅代码分析，历史同类报错（含高频次数） |
 | `citations` | `[{id, content, score, source, metadata}]` | 仅检索类（问答/复盘），在首个 delta 前发送 |
 | `delta` | `{"content": "增量文本"}` | LLM 逐 token 增量 |
 | `done` | `{"status": "ok"}` | 正常结束 |
@@ -144,9 +145,11 @@
 
 ---
 
-## 4. 代码问题分析（生成类）
+## 4. 代码问题分析（检索增强）
 
 `POST /api/ai/code-analysis`
+
+先检索历史同类报错（含高频次数），再结合历史经验用 LLM 分析；同时提取本次报错的元信息供「确认归档」使用。
 
 **请求**
 
@@ -161,12 +164,56 @@
   "code": 200,
   "message": "操作成功",
   "data": {
-    "content": "## 报错原因\n……\n## 问题定位\n……\n## 修复方案\n……\n## 规避建议\n……"
+    "content": "## 报错原因\n……（可能含「你以前犯过 N 次这类错误」）",
+    "error_type": "NullPointerException",
+    "fingerprint": "空指针：对象未判空",
+    "root_cause": "对象为 null 时未判空",
+    "solution": "调用前判空或用 Optional 兜底",
+    "related_errors": [
+      {
+        "error_type": "NullPointerException",
+        "fingerprint": "空指针：对象未判空",
+        "count": 2,
+        "root_cause": "对象未判空",
+        "solution": "判空兜底",
+        "score": 0.92
+      }
+    ]
   }
 }
 ```
 
-**流式**：`POST /api/ai/code-analysis/stream`
+- `related_errors`：检索命中的历史同类报错（`count` 为累计出现次数）；无历史时为空数组
+- `error_type` / `fingerprint` / `root_cause` / `solution`：本次报错提取的元信息，供下一步归档使用
+
+**流式**：`POST /api/ai/code-analysis/stream`（事件序列：`meta` → `related_errors` → 若干 `delta` → `done`）
+
+**归档（用户确认分析正确后才调用，按 error_type 归并 count 累加）**：`POST /api/ai/code-analysis/archive`
+
+```json
+{
+  "code": "java.lang.NullPointerException\n    at com.demo.UserService.login(UserService.java:42)",
+  "error_type": "NullPointerException",
+  "fingerprint": "空指针：对象未判空",
+  "root_cause": "对象为 null 时未判空",
+  "solution": "调用前判空"
+}
+```
+
+响应 `data`：`{ "fingerprint": "...", "error_type": "...", "count": 3, "root_cause": "...", "solution": "..." }`
+
+**高频统计**：`GET /api/ai/code-analysis/stats`
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": [
+    { "error_type": "NullPointerException", "count": 3 },
+    { "error_type": "超时", "count": 1 }
+  ]
+}
+```
 
 ---
 

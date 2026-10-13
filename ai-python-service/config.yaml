@@ -34,6 +34,12 @@ retrieval:
   summary_top_k: 20           # 复盘总结返回条数（复盘求覆盖面，放宽 top_k）
   summary_query: "开发日志 技术总结 问题复盘 学习笔记"   # 复盘检索的固定查询词
 
+# 报错归档库（code-analysis 检索增强，独立 collection 归 Python 管）
+error_log:
+  collection_name: code_error_log   # 报错案例 collection
+  top_k: 3                          # 检索历史报错返回条数
+  enable_history: true              # 是否启用历史检索（评估对比「纯LLM vs 检索增强」用）
+
 # 本地 Embedding / Rerank 模型（第 2 轮使用，路径走配置不联网重复下载）
 # 下载方式（HuggingFace 国内镜像 hf-mirror.com，已下载到 D:/Python/models/，无需重复下载）：
 #   set HF_HUB_DISABLE_XET=1
@@ -96,10 +102,26 @@ prompts:
     2. 问题定位
     3. 修复方案（含关键示例代码）
     4. 规避建议
+    若提供了【历史同类报错】参考，优先结合历史经验判断，并在回答中指出
+    「你以前犯过 N 次这类错误」以及当时的根因与解决方案。
     用简洁专业的中文回答。
 
   code_analysis_user: |
-    【代码 / 报错信息】
+    【历史同类报错】
+    {context}
+
+    【本次报错】
+    {code}
+
+  error_extract_system: |
+    你是报错归档助手。请从用户提供的报错信息中提取结构化元信息，只输出一个 JSON 对象
+    （不要 Markdown、不要多余文字），字段：
+    {"error_type":"异常类型(如 NullPointerException/超时/参数错误)","fingerprint":"归一化错误指纹","root_cause":"根因一句话","solution":"解决方案一句话"}
+    fingerprint 要求稳定：忽略文件路径、行号、变量名等无关差异，只保留「异常类型 + 核心根因」，
+    使同根因的不同报错得到相同指纹。
+
+  error_extract_user: |
+    报错信息：
     {code}
 
   api_doc_system: |

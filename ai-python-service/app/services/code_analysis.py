@@ -1,28 +1,151 @@
-"""代码问题分析服务（生成类链路，第 4A 轮）。
+"""代码问题分析服务（检索增强链路，第 4A 增强轮）。
 
-链路：提示词工程，分析粘贴的报错 / 异常堆栈 / 问题代码，
-输出报错原因、问题定位、修复方案、规避建议。不涉及检索。
+链路：检索历史同类报错（ErrorLogStore，带 count 高频统计）-> 拼接 Prompt -> LLM 生成分析
+（结合历史经验给出「你以前犯过 N 次」的判断）；同时用 LLM 提取本次报错的
+error_type / fingerprint / root_cause / solution，供前端「确认后归档」使用。
+
+纯业务函数 + 框架无关，供后续 LangGraph / 网关复用。
 """
 from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 
 from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
+from app.services._base import extract_exception_type
 
 
-def build_messages(code: str) -> list[dict]:
-    """构造代码分析 messages（system 模板 + user 模板注入代码/报错）。"""
+@dataclass
+class CodeAnalysisResult:
+    """代码分析返回结构（正文 + 提取元信息 + 历史案例）。"""
+
+    content: str
+    error_type: str | None = None
+    fingerprint: str | None = None
+    root_cause: str | None = None
+    solution: str | None = None
+    related_errors: list[dict] = field(default_factory=list)
+
+
+def _retrieve_history(code: str) -> list[dict]:
+    """检索历史同类报错（enable_history=false 时返回空，退化为纯 LLM）。
+
+    报错库依赖（chromadb / 模型）较重，延迟导入，让 services / app 启动不拉起重依赖。
+    """
+    cfg = get_settings().error_log
+    if not cfg.enable_history:
+        return []
+    from app.retrieval.error_store import get_error_log_store
+
+    return get_error_log_store().search(code, top_k=cfg.top_k)
+
+
+def _format_error_context(errors: list[dict]) -> str:
+    """把历史案例拼成带「次数/根因/方案」的上下文。"""
+    if not errors:
+        return "（暂无历史报错记录）"
+    lines: list[str] = []
+    for i, e in enumerate(errors, start=1):
+        meta = e.get("metadata") or {}
+        lines.append(
+            f"[{i}] 异常类型={meta.get('error_type')} 出现次数={meta.get('count', 1)}\n"
+            f"    根因：{meta.get('root_cause') or '（无）'}\n"
+            f"    解决方案：{meta.get('solution') or '（无）'}"
+        )
+    return "\n".join(lines)
+
+
+def _to_error_cases(errors: list[dict]) -> list[dict]:
+    """把检索原始结果清洗成前端可直接展示的案例结构。"""
+    cases: list[dict] = []
+    for e in errors:
+        meta = e.get("metadata") or {}
+        cases.append({
+            "error_type": meta.get("error_type"),
+            "fingerprint": meta.get("fingerprint"),
+            "count": meta.get("count", 1),
+            "root_cause": meta.get("root_cause"),
+            "solution": meta.get("solution"),
+            "score": e.get("score"),
+        })
+    return cases
+
+
+def build_messages(code: str, history: list[dict]) -> list[dict]:
+    """构造代码分析 messages（system 模板 + user 模板注入历史 context / 本次报错）。"""
     prompts = get_settings().prompts
     system = render_prompt(prompts.code_analysis_system)
-    user = render_prompt(prompts.code_analysis_user, code=code)
+    user = render_prompt(prompts.code_analysis_user, context=_format_error_context(history), code=code)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def generate(code: str) -> str:
-    """非流式分析，返回完整分析文本。"""
-    return get_llm_client().chat(build_messages(code))
+def _parse_json(text: str) -> dict:
+    """容错解析 LLM 返回的 JSON（剥离 ```json 代码块 / 贪婪取首个 {..} 整段，兼容嵌套）。"""
+    text = (text or "").strip()
+    # 去掉代码块围栏（```json / ```），再取第一个 { 到最后一个 } 的整段
+    text = re.sub(r"```(?:json)?", "", text).replace("```", "").strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start == -1 or end == -1 or start >= end:
+        return {}
+    try:
+        return json.loads(text[start:end + 1])
+    except Exception:
+        return {}
 
 
-def stream_generate(code: str):
-    """流式分析：逐段产出分析文本（token 迭代器）。"""
-    yield from get_llm_client().stream_chat(build_messages(code))
+def extract_error_info(code: str) -> dict:
+    """提取本次报错元信息。
+
+    error_type（归并键）优先用正则确定性提取，LLM 只作兜底（措辞不漂移）；
+    root_cause / solution / fingerprint 仍需 LLM 语义理解生成，fingerprint 仅作展示描述。
+    """
+    error_type = extract_exception_type(code)
+
+    prompts = get_settings().prompts
+    messages = [
+        {"role": "system", "content": render_prompt(prompts.error_extract_system)},
+        {"role": "user", "content": render_prompt(prompts.error_extract_user, code=code)},
+    ]
+    # 提取用低温度，结果更稳定
+    raw = get_llm_client().chat(messages, temperature=0.0)
+    data = _parse_json(raw)
+
+    error_type = error_type or (data.get("error_type") or "").strip() or "未知错误"
+    return {
+        "error_type": error_type,
+        "fingerprint": (data.get("fingerprint") or "").strip() or error_type,
+        "root_cause": (data.get("root_cause") or "").strip(),
+        "solution": (data.get("solution") or "").strip(),
+    }
+
+
+def analyze(code: str) -> CodeAnalysisResult:
+    """非流式代码分析：检索历史 + LLM 生成 + 提取元信息。"""
+    history = _retrieve_history(code)
+    text = get_llm_client().chat(build_messages(code, history))
+    meta = extract_error_info(code)
+    return CodeAnalysisResult(
+        content=text,
+        error_type=meta["error_type"],
+        fingerprint=meta["fingerprint"],
+        root_cause=meta["root_cause"],
+        solution=meta["solution"],
+        related_errors=_to_error_cases(history),
+    )
+
+
+def stream_analyze(code: str) -> tuple[list[dict], dict, Iterator[str]]:
+    """流式代码分析：返回 ``(related_errors, meta, token 迭代器)``。
+
+    检索与元信息提取同步完成（related_errors / meta 立即可得），
+    LLM 分析由 token 迭代器逐段产出，供上层 SSE 依次推送。
+    """
+    history = _retrieve_history(code)
+    meta = extract_error_info(code)
+    tokens = get_llm_client().stream_chat(build_messages(code, history))
+    return _to_error_cases(history), meta, tokens

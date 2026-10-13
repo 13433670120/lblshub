@@ -80,8 +80,23 @@ class PromptSettings(BaseModel):
     log_generate_user: str = ""
     code_analysis_system: str = ""
     code_analysis_user: str = ""
+    error_extract_system: str = ""
+    error_extract_user: str = ""
     api_doc_system: str = ""
     api_doc_user: str = ""
+
+
+class ErrorLogSettings(BaseModel):
+    """报错归档库参数（code-analysis 检索增强使用）。
+
+    独立于知识库的 ChromaDB collection，按「异常类型 error_type」合并同类报错并累计出现次数，
+    是 code-analysis「高频统计 + 自增强」的数据底座。
+    """
+
+    collection_name: str = "code_error_log"
+    top_k: int = 3
+    # 是否启用历史检索；false 时 code-analysis 退化为纯 LLM，供评估对比「纯LLM vs 检索增强」
+    enable_history: bool = True
 
 
 class ModelSettings(BaseModel):
@@ -114,6 +129,7 @@ class Settings(BaseModel):
     chroma: ChromaSettings = Field(default_factory=ChromaSettings)
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     prompts: PromptSettings = Field(default_factory=PromptSettings)
+    error_log: ErrorLogSettings = Field(default_factory=ErrorLogSettings)
     models: ModelSettings = Field(default_factory=ModelSettings)
     service: ServiceSettings = Field(default_factory=ServiceSettings)
 

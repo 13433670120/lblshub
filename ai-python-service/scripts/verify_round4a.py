@@ -5,7 +5,8 @@
   2. Prompt 渲染 render_prompt（只替换占位符、保留花括号）
   3. 5 条 services 链路：
      - 检索类：引用溯源、时间范围解析（含倒置区间报错）、关注点、流式 token 产出
-     - 生成类：message 拼接与 LLM 调用（fake）
+     - 生成类（日志生成/接口文档）：message 拼接与 LLM 调用（fake）
+     - 代码分析（检索增强）：历史案例召回 + 元信息提取 + 流式（fake）
   4. SSE 事件打包 _sse
 
 运行（在 ai-python-service 目录下，使用 ai_log311 环境）：
@@ -38,6 +39,22 @@ SAMPLE_DOCS = [
         "metadata": {"tag": "java", "log_type": "问题", "timestamp": 1750100000},
         "score": 0.8,
         "source": "bm25",
+    },
+]
+
+# 历史报错案例（raw 检索结果形状，供 code_analysis 打桩）
+SAMPLE_ERROR_CASES = [
+    {
+        "id": "e1",
+        "document": "异常类型：NullPointerException\n错误指纹：空指针：对象未判空\n根因：对象未判空\n解决方案：判空兜底",
+        "metadata": {
+            "error_type": "NullPointerException",
+            "fingerprint": "空指针：对象未判空",
+            "count": 2,
+            "root_cause": "对象未判空",
+            "solution": "判空兜底",
+        },
+        "score": 0.9,
     },
 ]
 
@@ -176,17 +193,72 @@ def test_summary() -> None:
 
 
 def test_generators() -> None:
-    from app.services import api_doc, code_analysis, log_generate
+    from app.services import api_doc, log_generate
 
     for svc, inp in [
         (log_generate, {"description": "今天写了登录接口"}),
-        (code_analysis, {"code": "NullPointerException at UserService.login"}),
         (api_doc, {"code": "GET /api/user/list 返回用户列表"}),
     ]:
         _patch_llm(svc)
         assert svc.generate(**inp) == "这是模拟回答"
         assert list(svc.stream_generate(**inp)) == FAKE_TOKENS
-    print("[生成类] log_generate / code_analysis / api_doc OK")
+    print("[生成类] log_generate / api_doc OK")
+
+
+def test_code_analysis() -> None:
+    from app.services import code_analysis as svc
+
+    class FakeAnalysisLLM:
+        """分析返回普通文本；提取返回 JSON（按 system 里是否含「归档」区分）。
+
+        提取故意返回中文 error_type「空指针」，验证正则提取的英文类名优先于 LLM。
+        """
+
+        def chat(self, messages, temperature=None, max_tokens=None):
+            sys_content = messages[0]["content"] if messages else ""
+            if "归档" in sys_content:
+                return '{"error_type":"空指针","fingerprint":"空指针：对象未判空","root_cause":"对象未判空","solution":"判空兜底"}'
+            return "这是模拟分析"
+
+        def stream_chat(self, messages, temperature=None, max_tokens=None):
+            yield from FAKE_TOKENS
+
+    mock.patch.object(svc, "get_llm_client", return_value=FakeAnalysisLLM()).start()
+    mock.patch.object(svc, "_retrieve_history", return_value=SAMPLE_ERROR_CASES).start()
+
+    result = svc.analyze("java.lang.NullPointerException at UserService.login")
+    assert result.content == "这是模拟分析"
+    assert result.error_type == "NullPointerException"  # 正则优先，覆盖 LLM 的「空指针」
+    assert result.fingerprint == "空指针：对象未判空"
+    assert len(result.related_errors) == 1
+    assert result.related_errors[0]["count"] == 2
+
+    related, meta, tokens = svc.stream_analyze("java.lang.NullPointerException at UserService.login")
+    assert list(tokens) == FAKE_TOKENS
+    assert meta["error_type"] == "NullPointerException"
+    assert len(related) == 1
+
+    # 提取 JSON 容错：非 JSON 输出应回退兜底
+    assert svc._parse_json('```json\n{"a": 1}\n```') == {"a": 1}
+    assert svc._parse_json('{"a": {"b": 1}}') == {"a": {"b": 1}}   # 嵌套 JSON 不截断
+    assert svc._parse_json("不是 json") == {}
+    print("[code-analysis] 检索增强 + error_type 正则提取 + 流式 OK")
+
+
+def test_error_archive() -> None:
+    from app.services import error_archive as ea
+    from app.services._base import extract_exception_type
+
+    # 正则提取异常类名（error_type 归并键来源）
+    assert extract_exception_type("java.lang.NullPointerException\n at LoginService.check") == "NullPointerException"
+    assert extract_exception_type("SocketTimeoutException: Read timed out") == "SocketTimeoutException"
+    assert extract_exception_type("网络连接失败，无异常类名") == ""
+
+    # 归并键 error_type 兜底：传入优先 → 正则提取 → 未知错误
+    assert ea.resolve_error_type("java.lang.NullPointerException", None) == "NullPointerException"
+    assert ea.resolve_error_type("java.lang.NullPointerException", "超时") == "超时"  # 传入优先
+    assert ea.resolve_error_type("无异常类名", None) == "未知错误"
+    print("[error-archive] error_type 正则提取 + 归并键兜底 OK")
 
 
 def test_sse() -> None:
@@ -204,5 +276,7 @@ if __name__ == "__main__":
     test_knowledge_qa()
     test_summary()
     test_generators()
+    test_code_analysis()
+    test_error_archive()
     test_sse()
     print("\n[全部通过] 第 4A 轮验证完成")

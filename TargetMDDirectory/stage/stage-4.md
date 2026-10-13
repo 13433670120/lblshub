@@ -70,7 +70,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 需要完成：
 
 1. AI 网关 Controller：对外统一入口 `POST /api/ai/chat`（chatType 字段路由），接收 query/sessionId/chatType/参数 → WebClient 转 Python 对应接口 → 返回 Result
-2. 对接 5 条链路：知识问答、复盘总结、日志生成、代码分析、接口文档（对应阶段三各功能接口，接口细节以阶段三为准）
+2. 对接 5 条链路：知识问答、复盘总结、日志生成、代码分析、接口文档（对应阶段三各功能接口，接口细节以阶段三为准）；并转发 code-analysis 检索化新增的 `POST /api/ai/code-analysis/archive`（确认归档）与 `GET /api/ai/code-analysis/stats`（高频统计）
 3. 文档解析触发：文件上传后（阶段二已有上传接口）触发 Python 解析，解析结果回写 `knowledge_file` 的 status / chunkCount / errMsg
 4. 处理待办清单 #4：解析时物理文件不存在 → 回写 `status=FAILED` + `errMsg`，不让解析链路抛异常崩掉
 
@@ -82,7 +82,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 
 验证：
 
-- 5 类意图各调一遍，Java 转 Python 正常返回
+- 5 类意图各调一遍，Java 转 Python 正常返回；code-analysis 的 /archive、/stats 转发正常
 - 上传文件 → 触发解析 → 状态从 PENDING 变 DONE（或 FAILED）
 - 文件缺失场景回写 FAILED + errMsg，服务不崩
 
@@ -159,7 +159,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 
 ## 阶段四完成标志
 
-- Java 通过 WebClient 调用 Python 5 条链路全部可用
+- Java 通过 WebClient 调用 Python 5 条链路全部可用（含 code-analysis 的 /archive、/stats）
 - SSE 流式透传正常，逐字输出，流结束后落库
 - traceId 贯穿全链路，`ai_chat_record` 落库完整（含 traceInfo）
 - 文档上传 → 解析 → 状态回写闭环，文件缺失回写 FAILED

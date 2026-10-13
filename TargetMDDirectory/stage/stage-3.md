@@ -25,9 +25,9 @@
 
 ## 阶段三总目标
 
-只操作 ai-python-service 模块，完成企业级检索主线 + 5 条 AI 功能链路 + 评估调优闭环 + 工程治理，全部能力通过 REST 接口对外暴露（供阶段四 Java 侧 WebClient 调用）。
+只操作 ai-python-service 模块，完成企业级检索主线 + 5 条 AI 功能链路（含 code-analysis 检索增强的自增强报错库）+ 评估调优闭环 + 工程治理，全部能力通过 REST 接口对外暴露（供阶段四 Java 侧 WebClient 调用）。
 
-最终输出：一条「可评估、可调优」的检索链路（混合检索 + 重排 + RAGAS 评估），外加生产级工程治理（可观测、缓存、降级、配置化）。   
+最终输出：一条「可评估、可调优」的检索链路（混合检索 + 重排 + RAGAS 评估）+ 一个「越用越准」的自增强报错知识库，外加生产级工程治理（可观测、缓存、降级、配置化）。   
 
 ## 开发顺序
 
@@ -41,6 +41,7 @@
 | 第 3 轮 | 2.2 检索链路 | 混合检索 + RRF + 重排（核心基线） |
 | 第 4A 轮 | 2.3 意图路由（上） | 5 条功能链路 + REST 接口 + SSE 流式 |
 | 第 4B 轮 | 2.3 意图路由（下） | LangGraph 意图路由 + 统一入口 /api/ai/chat |
+| 第 4C 轮 | 2.3 延伸 | code-analysis 检索化 + 报错归档闭环（自增强） |
 | 第 5 轮 | 2.4 评估调优 | RAGAS 评测集 + 指标对比表 |
 | 第 6~7 轮 | 2.5 工程治理 | 可观测 + 配置化 → Redis 缓存 + 降级 |
 
@@ -195,6 +196,36 @@
 
 ---
 
+## 第4C轮：code-analysis 检索化 + 报错归档闭环（增强）
+
+任务：把 4A 轮的 code-analysis 从「纯 LLM 生成」升级为「检索历史报错 + 高频统计 + 用户确认归档」的自增强闭环，区别于「裸调 LLM」。
+
+需要完成：
+
+1. 独立报错库 `app/retrieval/error_store.py`：ChromaDB 独立 collection `code_error_log`，以「异常类型 error_type」为 key 做 upsert 合并（同类异常 count 累加），提供 search / archive / stats / reset
+2. 检索增强 code-analysis：`app/services/code_analysis.py` 改为 analyze / stream_analyze——先检索历史同类报错（带 count）→ 拼 Prompt → LLM 生成；error_type 正则确定性提取，root_cause / solution / fingerprint 由 LLM 提取供归档
+3. 归档服务 `app/services/error_archive.py`：用户确认后归档（分析只读不写），复用分析阶段元信息，不额外调 LLM
+4. REST 接口：改造 /code-analysis（返回 related_errors + 提取元信息），新增 POST /code-analysis/archive、GET /code-analysis/stats
+5. 冷启动种子 `scripts/seed_error_logs.py`（幂等，含同指纹归并演示）
+
+要求：
+
+- 报错库独立 collection，与知识库 dev_log_knowledge 隔离，不进 PostgreSQL（Python 只写自己管的 ChromaDB）
+- error_type 正则确定性提取作为归并键（不依赖 LLM 自由文本），同类异常稳定归并、count 累加
+- 用户确认后才归档，避免 LLM 误判污染报错库
+- 归档不额外调 LLM；enable_history 开关支持「纯 LLM vs 检索增强」对比
+
+验证：
+
+- 种子脚本灌入后，两条 NPE 按 error_type 归并 count=2，stats 显示 NullPointerException:2
+- 检索 NPE 文本能召回历史 NPE（count 正确带出）
+- /archive 归档同 error_type count 累加（即便 fingerprint 措辞不同）；分析接口多次调用不污染库
+
+> 后续衔接：4B 编排 code-analysis 用 analyze/stream_analyze；阶段四转发 /archive、/stats；阶段五加「确认归档」按钮（详见待办清单 #9/#10/#11）。
+
+
+---
+
 ## 第5轮：RAGAS 评估调优闭环（最反内卷的亮点）
 
 任务：搭建评测闭环，用数据证明检索优化收益，实现数据驱动调参。基线不达标时按需开启进阶优化（查询改写、父子分块）。
@@ -270,7 +301,7 @@
 
 ## 阶段三完成标志
 
-- 5 条功能链路（3 生成类 + 2 检索类）可用，统一入口意图路由正常，SSE 流式输出
+- 5 条功能链路（2 生成类 + 2 检索类 + 1 检索增强类）可用，统一入口意图路由正常，SSE 流式输出
 - 混合检索链路完整（BM25 + 向量 + RRF 融合 + 重排 + 查询改写 + 分块 + 元数据过滤）
 - RAGAS 评测集 + 指标对比表，能证明检索优化收益
 - 全链路 traceId 可观测、配置化全面落地

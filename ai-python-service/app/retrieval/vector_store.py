@@ -79,10 +79,11 @@ def build_metadata_filter(
 class VectorStore:
     """ChromaDB 向量库封装（懒加载客户端 + collection）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, collection_name: str | None = None) -> None:
         cfg = get_settings().chroma
         self._persist_dir = cfg.persist_dir
-        self._collection_name = cfg.collection_name
+        # 允许覆盖 collection 名（如独立报错库 code_error_log）；缺省走知识库 collection
+        self._collection_name = collection_name or cfg.collection_name
         self._client: chromadb.ClientAPI | None = None
         self._collection = None
 
@@ -116,6 +117,26 @@ class VectorStore:
         if not ids:
             return
         self._ensure_collection().add(
+            ids=ids,
+            documents=documents,
+            embeddings=embeddings,
+            metadatas=metadatas,
+        )
+
+    def upsert(
+        self,
+        ids: list[str],
+        documents: list[str],
+        embeddings: list[list[float]],
+        metadatas: list[dict] | None = None,
+    ) -> None:
+        """按 id 写入（已存在则覆盖，不存在则新增），供报错库指纹合并 count 使用。
+
+        ChromaDB 的 ``add`` 对已存在 id 不覆盖（保持旧记录），需用 ``upsert`` 才能更新 metadata。
+        """
+        if not ids:
+            return
+        self._ensure_collection().upsert(
             ids=ids,
             documents=documents,
             embeddings=embeddings,
@@ -192,6 +213,22 @@ class VectorStore:
             }
             for i in range(len(ids))
         ]
+
+    def get_by_id(self, doc_id: str) -> dict | None:
+        """按 id 查单条文档（id / document / metadata），不存在返回 None。
+
+        供报错归档库做「error_type upsert」：先按归并 id 查旧记录，决定 count 累加还是新增。
+        """
+        collection = self._ensure_collection()
+        raw = collection.get(ids=[doc_id], include=["documents", "metadatas"])
+        ids = raw.get("ids") or []
+        if not ids:
+            return None
+        return {
+            "id": ids[0],
+            "document": (raw.get("documents") or [None])[0],
+            "metadata": (raw.get("metadatas") or [{}])[0] or {},
+        }
 
     def count(self) -> int:
         """返回 collection 当前文档数（调试 / 验证用）。"""

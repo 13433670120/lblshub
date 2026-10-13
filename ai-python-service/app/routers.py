@@ -7,11 +7,12 @@
 
 SSE 流式事件约定（客户端据此解析）：
 
-    + event=meta       data={period, start_time, end_time, focus}   （仅复盘；在 citations 前发送）
-    + event=citations  data=[引用溯源]   （仅检索类：问答 / 复盘；在首个 delta 前发送）
-    + event=delta      data={"content": 增量文本}
-    + event=done       data={"status":"ok"}
-    + event=error      data={"message": 错误信息}
+    + event=meta            data={...}（复盘=时间范围；代码分析=提取的 error_type/fingerprint/...）
+    + event=related_errors  data=[历史报错案例]（仅代码分析，含 count 高频次数）
+    + event=citations       data=[引用溯源]   （仅检索类：问答 / 复盘；在首个 delta 前发送）
+    + event=delta           data={"content": 增量文本}
+    + event=done            data={"status":"ok"}
+    + event=error           data={"message": 错误信息}
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from app.schemas.chat import (
     ApiDocResponse,
     CodeAnalysisRequest,
     CodeAnalysisResponse,
+    ErrorArchiveRequest,
     KnowledgeQARequest,
     KnowledgeQAResponse,
     LogGenerateRequest,
@@ -35,7 +37,7 @@ from app.schemas.chat import (
     SummaryResponse,
 )
 from app.schemas.common import Result
-from app.services import api_doc, code_analysis, knowledge_qa, log_generate, summary
+from app.services import api_doc, code_analysis, error_archive, knowledge_qa, log_generate, summary
 
 logger = logging.getLogger(__name__)
 
@@ -160,18 +162,31 @@ def log_generate_stream(req: LogGenerateRequest) -> EventSourceResponse:
 
 
 # ---------------------------------------------------------------------------
-# 代码问题分析（生成类）
+# 代码问题分析（检索增强）
 # ---------------------------------------------------------------------------
 @router.post("/code-analysis", response_model=Result[CodeAnalysisResponse])
 def code_analysis_endpoint(req: CodeAnalysisRequest) -> Result[CodeAnalysisResponse]:
-    return Result.ok(CodeAnalysisResponse(content=code_analysis.generate(req.code)))
+    result = code_analysis.analyze(req.code)
+    return Result.ok(
+        CodeAnalysisResponse(
+            content=result.content,
+            error_type=result.error_type,
+            fingerprint=result.fingerprint,
+            root_cause=result.root_cause,
+            solution=result.solution,
+            related_errors=result.related_errors,
+        )
+    )
 
 
 @router.post("/code-analysis/stream")
 def code_analysis_stream(req: CodeAnalysisRequest) -> EventSourceResponse:
     def gen() -> Iterator[dict]:
         try:
-            for token in code_analysis.stream_generate(req.code):
+            related_errors, meta, tokens = code_analysis.stream_analyze(req.code)
+            yield _sse("meta", meta)
+            yield _sse("related_errors", related_errors)
+            for token in tokens:
                 yield _sse("delta", {"content": token})
             yield _sse("done", {"status": "ok"})
         except Exception as exc:  # noqa: BLE001
@@ -179,6 +194,21 @@ def code_analysis_stream(req: CodeAnalysisRequest) -> EventSourceResponse:
             yield _sse("error", {"message": str(exc)})
 
     return EventSourceResponse(gen())
+
+
+@router.post("/code-analysis/archive", response_model=Result[dict])
+def code_analysis_archive(req: ErrorArchiveRequest) -> Result[dict]:
+    # 用户确认分析正确后才归档（分析接口只读不写，保证库内是高质量案例）
+    result = error_archive.archive_error(
+        req.code, req.error_type, req.fingerprint, req.root_cause, req.solution,
+    )
+    return Result.ok(result)
+
+
+@router.get("/code-analysis/stats", response_model=Result[list[dict]])
+def code_analysis_stats() -> Result[list[dict]]:
+    # 高频错误统计（按异常类型聚合出现次数）
+    return Result.ok(error_archive.get_stats())
 
 
 # ---------------------------------------------------------------------------
