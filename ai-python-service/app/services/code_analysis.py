@@ -123,7 +123,13 @@ def extract_error_info(code: str) -> dict:
         "solution": (data.get("solution") or "").strip(),
     }
 
-
+# CodeAnalysisResult是由两次请求LLM的答案组成，会不会存在两次请求llm给的回答有冲突的情况呢
+# 1.温度不同（关键）
+# 调用 ① chat(build_messages(...)) 用默认温度 0.7（正文要流畅自然）。
+# 调用 ② chat(messages, temperature=0.0) 显式低温（code_analysis.py:115），结构化 JSON 要稳定
+# 2.即使措辞不一致，也不会污染数据
+# 真正的冲突风险点在 root_cause / solution：它们同时出现在正文（content 里的「报错原因/修复方案」）和结构化 meta（root_cause/solution）里，两次调用可能给出不同措辞。
+# 但关键在：meta 只有在用户确认后才归档（error_archive 流程），且归档时 error_type 归并键走正则优先（code_analysis.py:107、code_analysis.py:118），不依赖 LLM 措辞，所以同类报错仍能稳定合并
 def analyze(code: str) -> CodeAnalysisResult:
     """非流式代码分析：检索历史 + LLM 生成 + 提取元信息。"""
     history = _retrieve_history(code)
