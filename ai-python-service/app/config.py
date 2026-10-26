@@ -84,6 +84,9 @@ class PromptSettings(BaseModel):
     error_extract_user: str = ""
     api_doc_system: str = ""
     api_doc_user: str = ""
+    # 意图分类（第 4B 轮）：统一入口未显式指定 chatType 时，用 LLM 分类 5 类意图
+    intent_classify_system: str = ""
+    intent_classify_user: str = ""
 
 
 class ErrorLogSettings(BaseModel):
@@ -97,6 +100,17 @@ class ErrorLogSettings(BaseModel):
     top_k: int = 3
     # 是否启用历史检索；false 时 code-analysis 退化为纯 LLM，供评估对比「纯LLM vs 检索增强」
     enable_history: bool = True
+
+
+class RouterSettings(BaseModel):
+    """意图路由参数（第 4B 轮，统一入口 /api/ai/chat 使用）。
+
+    LLM 分类 5 类意图时用低温，追求分类稳定；分类解析失败时回退到兜底链路
+    （默认 knowledge_qa，即核心 RAG 问答，最安全的默认）。
+    """
+
+    temperature: float = 0.0
+    fallback_type: str = "knowledge_qa"
 
 
 class ModelSettings(BaseModel):
@@ -130,6 +144,7 @@ class Settings(BaseModel):
     retrieval: RetrievalSettings = Field(default_factory=RetrievalSettings)
     prompts: PromptSettings = Field(default_factory=PromptSettings)
     error_log: ErrorLogSettings = Field(default_factory=ErrorLogSettings)
+    router: RouterSettings = Field(default_factory=RouterSettings)
     models: ModelSettings = Field(default_factory=ModelSettings)
     service: ServiceSettings = Field(default_factory=ServiceSettings)
 

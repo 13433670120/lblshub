@@ -40,6 +40,11 @@ error_log:
   top_k: 3                          # 检索历史报错返回条数
   enable_history: true              # 是否启用历史检索（评估对比「纯LLM vs 检索增强」用）
 
+# 意图路由（第 4B 轮，统一入口 /api/ai/chat 未显式指定 chatType 时走 LLM 分类）
+router:
+  temperature: 0.0                  # 分类用低温，追求稳定
+  fallback_type: knowledge_qa       # 分类解析失败时的兜底链路
+
 # 本地 Embedding / Rerank 模型（第 2 轮使用，路径走配置不联网重复下载）
 # 下载方式（HuggingFace 国内镜像 hf-mirror.com，已下载到 D:/Python/models/，无需重复下载）：
 #   set HF_HUB_DISABLE_XET=1
@@ -132,3 +137,15 @@ prompts:
   api_doc_user: |
     【接口代码 / 描述】
     {code}
+
+  intent_classify_system: |
+    你是意图分类助手。请判断用户输入属于以下哪一类，只输出一个类别名（不要解释、不要标点、不要多余文字）：
+    - knowledge_qa：知识库问答（询问技术知识、概念解释、如何实现某功能等）
+    - summary：复盘总结（要求总结/复盘一段时间的工作、开发日志）
+    - log_generate：生成开发日志（用户给出简短工作描述，希望扩写成结构化开发日志）
+    - code_analysis：代码问题分析（粘贴报错/异常堆栈/有 bug 的代码，请求分析问题原因与修复方案）
+    - api_doc：接口文档生成（粘贴接口代码/描述，要求生成接口文档）
+
+  intent_classify_user: |
+    用户输入：
+    {query}

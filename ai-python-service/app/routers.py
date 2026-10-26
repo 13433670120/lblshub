@@ -26,6 +26,8 @@ from sse_starlette.sse import EventSourceResponse
 from app.schemas.chat import (
     ApiDocRequest,
     ApiDocResponse,
+    ChatRequest,
+    ChatResponse,
     CodeAnalysisRequest,
     CodeAnalysisResponse,
     ErrorArchiveRequest,
@@ -38,6 +40,7 @@ from app.schemas.chat import (
 )
 from app.schemas.common import Result
 from app.services import api_doc, code_analysis, error_archive, knowledge_qa, log_generate, summary
+from app.workflow import graph as chat_graph
 
 logger = logging.getLogger(__name__)
 
@@ -228,6 +231,62 @@ def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
             yield _sse("done", {"status": "ok"})
         except Exception as exc:  # noqa: BLE001
             logger.exception("api-doc 流式失败")
+            yield _sse("error", {"message": str(exc)})
+
+    return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 统一入口（第 4B 轮）：LangGraph 意图路由
+# ---------------------------------------------------------------------------
+def _chat_state(req: ChatRequest) -> dict:
+    """把统一请求体归一化为 LangGraph 初始 state。"""
+    return chat_graph.build_state(
+        chat_type=req.chat_type,
+        query=req.query,
+        period=req.period,
+        focus=req.focus,
+        tags=req.tags,
+        log_type=req.log_type,
+        start_time=req.start_time,
+        end_time=req.end_time,
+    )
+
+
+@router.post("/chat", response_model=Result[ChatResponse])
+def chat_endpoint(req: ChatRequest) -> Result[ChatResponse]:
+    """统一入口（非流式）：chatType 显式直连对应链路，未指定走 LLM 意图分类。"""
+    outcome = chat_graph.run_chat(_chat_state(req))
+    return Result.ok(
+        ChatResponse(
+            chat_type=outcome.chat_type,
+            content=outcome.content,
+            citations=outcome.citations,
+            meta=outcome.meta,
+            related_errors=outcome.related_errors,
+        )
+    )
+
+
+@router.post("/chat/stream")
+def chat_stream(req: ChatRequest) -> EventSourceResponse:
+    """统一入口（流式）：经 LangGraph 路由后，按类型分派到对应链路流式输出。"""
+
+    def gen() -> Iterator[dict]:
+        try:
+            outcome = chat_graph.stream_chat(_chat_state(req))
+            # 前置事件顺序与 4A 各流式端点保持一致：meta -> related_errors -> citations
+            if "meta" in outcome.preamble:
+                yield _sse("meta", outcome.preamble["meta"])
+            if "related_errors" in outcome.preamble:
+                yield _sse("related_errors", outcome.preamble["related_errors"])
+            if "citations" in outcome.preamble:
+                yield _sse("citations", outcome.preamble["citations"])
+            for token in outcome.tokens:
+                yield _sse("delta", {"content": token})
+            yield _sse("done", {"status": "ok"})
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("chat 流式失败")
             yield _sse("error", {"message": str(exc)})
 
     return EventSourceResponse(gen())

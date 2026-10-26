@@ -1,6 +1,7 @@
-# Python AI 服务接口清单（阶段三第 4A 轮）
+# Python AI 服务接口清单（阶段三第 4A / 4B 轮）
 
 > 阶段三第 4A 轮交付物：5 条 AI 功能链路的 REST 接口 + SSE 流式端点，供阶段四 Java WebClient 调用。
+> 阶段三第 4B 轮新增：LangGraph 意图路由统一入口 `/api/ai/chat`。
 > 在线文档：启动服务后访问 http://localhost:8000/docs（Swagger UI）。
 
 ## 0. 通用约定
@@ -240,3 +241,62 @@
 ```
 
 **流式**：`POST /api/ai/api-doc/stream`
+
+---
+
+## 6. 统一入口（LangGraph 意图路由，第 4B 轮）
+
+`POST /api/ai/chat`
+
+一个入口承载 5 条链路：`chat_type` 显式指定则直连对应链路；未指定（`null`）则由 LLM 分类意图后分流。
+
+**请求**
+
+```json
+{
+  "chat_type": "knowledge_qa",
+  "query": "Java Stream 流式编程怎么用",
+  "period": "week",
+  "focus": null,
+  "tags": ["java"],
+  "log_type": null,
+  "start_time": null,
+  "end_time": null
+}
+```
+
+- `chat_type`：`knowledge_qa` / `summary` / `log_generate` / `code_analysis` / `api_doc`，或 `null`（走意图分类）
+- `query`：统一主输入（问答问题 / 工作描述 / 报错文本 / 接口代码）；`summary` 可留空（走 `focus` / 默认查询词）
+- 其余字段（`period` / `focus` / `tags` / `log_type` / `start_time` / `end_time`）为某几条链路专用，其余链路忽略
+
+**响应**（统一归一化结构 `data`）
+
+```json
+{
+  "code": 200,
+  "message": "操作成功",
+  "data": {
+    "chat_type": "knowledge_qa",
+    "content": "根据你的知识库，Java Stream 用于对集合做链式处理…… [1]",
+    "citations": [ { "id": "log-java-stream-chunk0", "content": "……", "score": 0.92, "source": "vector+bm25", "metadata": {} } ],
+    "meta": {},
+    "related_errors": []
+  }
+}
+```
+
+- `content`：主文本（问答答案 / 复盘总结 / 日志 / 分析 / 文档）
+- `citations`：引用溯源（仅检索类非空）
+- `meta`：附加元信息（复盘=`period/start_time/end_time/focus`；代码分析=`error_type/fingerprint/root_cause/solution`）
+- `related_errors`：历史同类报错（仅代码分析非空）
+
+**流式**：`POST /api/ai/chat/stream`（请求体同上，事件序列与各链路一致：`meta`/`related_errors`/`citations` → 若干 `delta` → `done`）
+
+**示例（未指定 chatType 走意图分类）**
+
+```json
+{ "chat_type": null, "query": "帮我总结一下本周的开发日志" }
+```
+
+LLM 分类为 `summary` 后走复盘链路，响应 `data.chat_type` 为 `"summary"`。
+

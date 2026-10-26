@@ -80,6 +80,36 @@ class ApiDocRequest(BaseModel):
     code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=20000)] = Field(..., description="接口代码或描述文本")
 
 
+class ChatRequest(BaseModel):
+    """统一入口请求（第 4B 轮，POST /api/ai/chat）。
+
+    - ``chat_type``：显式指定则直连对应链路；None 走 LLM 意图分类。
+    - ``query``：统一主输入（问答问题 / 工作描述 / 报错文本 / 接口代码）。
+    - 其余字段为某几条链路专用的可选结构参数，其余链路忽略。
+    """
+
+    chat_type: ChatType | None = Field(default=None, description="显式指定链路类型；None 走意图分类")
+    query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20000)] = Field(default="", description="用户输入（问题/工作描述/报错/接口代码，统一上限 20000）")
+    period: Literal["week", "month"] = Field(default="week", description="复盘周期（summary 使用）")
+    focus: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="复盘关注点（summary 使用）")
+    tags: list[str] | None = Field(default=None, description="标签过滤（检索类使用）")
+    log_type: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="分类过滤（检索类使用）")
+    start_time: int | None = Field(default=None, description="起始时间戳（秒，检索类使用）")
+    end_time: int | None = Field(default=None, description="结束时间戳（秒，检索类使用）")
+
+    @model_validator(mode="after")
+    def check_query(self) -> "ChatRequest":
+        # summary 可只靠 focus / 默认查询词；其余链路都需要 query 作为主输入
+        if self.chat_type != ChatType.summary and not self.query:
+            raise ValueError("query 不能为空（summary 除外）")
+        # 复用 4A 各链路独立的长度上限（统一入口 query 收编了 description/code 等字段）
+        if self.chat_type in (ChatType.knowledge_qa, ChatType.log_generate) and len(self.query) > 2000:
+            raise ValueError("knowledge_qa / log_generate 链路的 query 长度不能超过 2000")
+        if self.start_time is not None and self.end_time is not None and self.start_time > self.end_time:
+            raise ValueError("start_time 不能大于 end_time")
+        return self
+
+
 # ---------------------------------------------------------------------------
 # 响应模型
 # ---------------------------------------------------------------------------
@@ -143,3 +173,19 @@ class ApiDocResponse(BaseModel):
     """接口文档生成响应。"""
 
     content: str
+
+
+class ChatResponse(BaseModel):
+    """统一入口响应（第 4B 轮）：把 5 条链路输出归一化为统一结构。
+
+    - ``content``：主文本（问答答案 / 复盘总结 / 日志 / 分析 / 文档）
+    - ``citations``：引用溯源（仅检索类非空）
+    - ``meta``：附加元信息（复盘=时间范围 / 代码分析=error_type 等）
+    - ``related_errors``：历史同类报错（仅代码分析非空）
+    """
+
+    chat_type: str
+    content: str = ""
+    citations: list[Citation] = Field(default_factory=list)
+    meta: dict[str, Any] = Field(default_factory=dict)
+    related_errors: list[ErrorCase] = Field(default_factory=list)
