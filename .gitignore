@@ -48,6 +48,7 @@ build/
 .coverage
 htmlcov/
 chroma_db/
+chroma_eval/
 
 # ===== Vue (frontend-vue3) =====
 node_modules/

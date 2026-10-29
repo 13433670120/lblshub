@@ -25,7 +25,7 @@ retrieval:
   rerank_top_n: 5             # 重排后精排返回条数
   chunk_size: 500             # 分块大小（字符）
   chunk_overlap: 50           # 分块重叠（字符）
-  bm25_weight: 0.5            # RRF 融合中 BM25 路权重
+  bm25_weight: 0.15           # RRF 融合中 BM25 路权重（第 5 轮 RAGAS 评估调优：等权 0.5 会稀释向量排序，0.15 最优）
   vector_weight: 0.5          # RRF 融合中向量路权重
   rrf_k: 60                   # RRF 平滑常数（越大排名差异越被压平）
   enable_vector: true         # 向量召回开关（第 5 轮评估用）

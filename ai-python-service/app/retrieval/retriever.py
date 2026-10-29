@@ -79,8 +79,9 @@ def build_metadata_predicate(
 class HybridRetriever:
     """混合检索器：懒加载 BM25 索引，向量 / BM25 / 重排 可开关。"""
 
-    def __init__(self) -> None:
-        self._vector_store = get_vector_store()
+    def __init__(self, vector_store=None) -> None:
+        # 允许注入独立 VectorStore（第 5 轮评估用独立 collection/目录），缺省用生产知识库单例
+        self._vector_store = vector_store or get_vector_store()
         self._embedding = get_embedding_client()
         self._reranker = get_reranker_client()
         self._bm25 = BM25Index()
@@ -101,6 +102,8 @@ class HybridRetriever:
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
         enable_rerank: bool | None = None,
+        bm25_weight: float | None = None,
+        vector_weight: float | None = None,
     ) -> list[dict]:
         """检索主入口，返回带溯源（source、score）的文档列表。
 
@@ -110,6 +113,8 @@ class HybridRetriever:
             top_k: 最终返回条数；None 表示走 config.yaml 的 retrieval.top_k
             enable_vector / enable_bm25 / enable_rerank: 各环节开关；
                 None 表示走 config.yaml 配置，传 True/False 可覆盖（供评估逐项对比）
+            bm25_weight / vector_weight: RRF 融合权重覆盖；None 表示走 config.yaml
+                （第 5 轮数据驱动调参用：发现等权 BM25 会稀释向量排序时，可调低 BM25 权重）
 
         返回：[{id, document, metadata, score, source}, ...]，按相关度降序。
         """
@@ -123,6 +128,8 @@ class HybridRetriever:
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
             enable_rerank=enable_rerank,
+            bm25_weight=bm25_weight,
+            vector_weight=vector_weight,
         )
         return docs
 
@@ -138,6 +145,8 @@ class HybridRetriever:
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
         enable_rerank: bool | None = None,
+        bm25_weight: float | None = None,
+        vector_weight: float | None = None,
     ) -> tuple[list[dict], dict[str, float]]:
         """同 :meth:`retrieve`，额外返回各环节耗时（毫秒），供第 6 轮可观测复用。"""
         return self._retrieve(
@@ -150,6 +159,8 @@ class HybridRetriever:
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
             enable_rerank=enable_rerank,
+            bm25_weight=bm25_weight,
+            vector_weight=vector_weight,
         )
 
     def refresh_bm25(self) -> None:
@@ -184,6 +195,8 @@ class HybridRetriever:
         enable_vector: bool | None,
         enable_bm25: bool | None,
         enable_rerank: bool | None,
+        bm25_weight: float | None,
+        vector_weight: float | None,
     ) -> tuple[list[dict], dict[str, float]]:
         cfg = get_settings().retrieval
         timings: dict[str, float] = {}
@@ -217,7 +230,7 @@ class HybridRetriever:
             timings["vector_recall"] = round((time.perf_counter() - t0) * 1000, 2)
 
             ranked_lists.append(vector_hits)
-            weights.append(cfg.vector_weight)
+            weights.append(cfg.vector_weight if vector_weight is None else vector_weight)
 
         # 2. BM25 召回
         if use_bm25:
@@ -229,7 +242,7 @@ class HybridRetriever:
             timings["bm25_recall"] = round((time.perf_counter() - t0) * 1000, 2)
 
             ranked_lists.append(bm25_hits)
-            weights.append(cfg.bm25_weight)
+            weights.append(cfg.bm25_weight if bm25_weight is None else bm25_weight)
 
         if not ranked_lists:
             logger.info("retrieve 未开启任何召回路（vector=%s, bm25=%s）", use_vector, use_bm25)

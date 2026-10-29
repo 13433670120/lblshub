@@ -1,0 +1,302 @@
+[
+  {
+    "id": "doc-java-stream",
+    "content": "今天学习了 Java 8 的 Stream 流式编程，掌握了 map、filter、reduce 的链式用法，用它们处理集合数据比传统 for 循环更简洁直观。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750000000}
+  },
+  {
+    "id": "doc-java-optional",
+    "content": "用 Optional 替代显式判空，通过 orElse、map、ifPresent 优雅处理可能为 null 的对象，避免大量 if 判空和空指针。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750172800}
+  },
+  {
+    "id": "doc-java-concurrent",
+    "content": "学习了线程池 ThreadPoolExecutor 的参数配置和 CompletableFuture 异步编排，用 supplyAsync、thenCombine 把多个异步任务串起来。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750345600}
+  },
+  {
+    "id": "doc-java-generics",
+    "content": "复习了泛型擦除机制和通配符，理解了 PECS 原则：生产者用 extends，消费者用 super，避免把泛型集合类型写死。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750518400}
+  },
+  {
+    "id": "doc-java-collection",
+    "content": "对比了 ArrayList 和 HashMap 的底层实现：ArrayList 动态数组扩容，HashMap 用数组加链表红黑树，扩容和哈希冲突是面试高频点。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750691200}
+  },
+  {
+    "id": "doc-java-jvm",
+    "content": "梳理了 JVM 内存模型：堆、虚拟机栈、方法区、程序计数器，以及新生代老年代的 GC 分代回收流程。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1750864000}
+  },
+  {
+    "id": "doc-spring-di",
+    "content": "掌握了 Spring 依赖注入：@Autowired 按类型注入、@Resource 按名称注入，构造函数注入最推荐，方便测试和避免循环依赖。",
+    "metadata": {"tag": "spring", "log_type": "学习", "timestamp": 1751036800}
+  },
+  {
+    "id": "doc-spring-aop",
+    "content": "用 Spring AOP 切面实现了接口日志记录和耗时统计，@Around 通知里拿到方法名和入参，统一打印到日志平台。",
+    "metadata": {"tag": "spring", "log_type": "开发", "timestamp": 1751209600}
+  },
+  {
+    "id": "doc-spring-transaction",
+    "content": "排查了 @Transactional 事务失效的问题：同类内部方法调用不走代理、异常被 try-catch 吞掉都不会回滚，需要抛 RuntimeException 或用 AopContext 代理调用。",
+    "metadata": {"tag": "spring", "log_type": "问题", "timestamp": 1751382400}
+  },
+  {
+    "id": "doc-spring-exception",
+    "content": "用 @RestControllerAdvice + @ExceptionHandler 做全局异常处理，业务异常统一返回 Result 结构，避免异常堆栈直接抛给前端。",
+    "metadata": {"tag": "spring", "log_type": "开发", "timestamp": 1751555200}
+  },
+  {
+    "id": "doc-spring-interceptor",
+    "content": "写了一个 JWT 登录拦截器，在 HandlerInterceptor 的 preHandle 里解析 token 并校验用户身份，校验失败直接返回 401。",
+    "metadata": {"tag": "spring", "log_type": "开发", "timestamp": 1751728000}
+  },
+  {
+    "id": "doc-spring-valid",
+    "content": "给接口入参加了 @Valid / @Validated 参数校验，配合 @NotBlank、@NotNull 注解，非法参数在进入业务逻辑前就被拦截返回 400。",
+    "metadata": {"tag": "spring", "log_type": "开发", "timestamp": 1751900800}
+  },
+  {
+    "id": "doc-mp-page",
+    "content": "用 MyBatis-Plus 的分页插件做日志分页查询，配置 PaginationInnerInterceptor 后调用 page() 方法即可返回总条数和当前页数据。",
+    "metadata": {"tag": "mybatis", "log_type": "开发", "timestamp": 1752073600}
+  },
+  {
+    "id": "doc-mp-wrapper",
+    "content": "用 QueryWrapper 和 LambdaQueryWrapper 拼接动态查询条件，eq、like、between 链式调用，避免手写大量 SQL 条件判断。",
+    "metadata": {"tag": "mybatis", "log_type": "开发", "timestamp": 1752246400}
+  },
+  {
+    "id": "doc-mp-batch",
+    "content": "用 MyBatis-Plus 的 saveBatch 批量插入日志记录，设置合适的 batchSize 分批次提交，比循环单条插入快很多。",
+    "metadata": {"tag": "mybatis", "log_type": "开发", "timestamp": 1752419200}
+  },
+  {
+    "id": "doc-mp-optimistic",
+    "content": "给 dev_log 表加了乐观锁，用 @Version 注解加 version 字段，并发更新时靠版本号 CAS 判断，避免覆盖他人修改。",
+    "metadata": {"tag": "mybatis", "log_type": "开发", "timestamp": 1752592000}
+  },
+  {
+    "id": "doc-pg-index",
+    "content": "给 user 表的 name 字段建了 B-tree 索引，等值查询从全表扫描变成索引命中，查询时间从几秒降到几十毫秒。",
+    "metadata": {"tag": "数据库", "log_type": "开发", "timestamp": 1752764800}
+  },
+  {
+    "id": "doc-pg-slow",
+    "content": "定位数据库慢查询：用 EXPLAIN ANALYZE 看执行计划，发现缺少索引导致全表扫描，补索引后性能恢复正常。",
+    "metadata": {"tag": "数据库", "log_type": "问题", "timestamp": 1752937600}
+  },
+  {
+    "id": "doc-pg-isolation",
+    "content": "整理了 PostgreSQL 事务隔离级别：读未提交、读已提交、可重复读、串行化，默认读已提交，通过 MVCC 多版本并发控制实现。",
+    "metadata": {"tag": "数据库", "log_type": "学习", "timestamp": 1753110400}
+  },
+  {
+    "id": "doc-pg-jsonb",
+    "content": "用 PostgreSQL 的 JSONB 字段存日志的扩展属性，支持按 key 索引和查询，比普通 text 存 JSON 字符串更灵活。",
+    "metadata": {"tag": "数据库", "log_type": "开发", "timestamp": 1753283200}
+  },
+  {
+    "id": "doc-redis-cache",
+    "content": "给热点接口加了 Redis 结果缓存，查询先查缓存、未命中再查库并回填，设置过期时间避免脏数据长期残留。",
+    "metadata": {"tag": "redis", "log_type": "开发", "timestamp": 1753456000}
+  },
+  {
+    "id": "doc-redis-penetration",
+    "content": "处理缓存穿透：对查询不到的数据也缓存空值并设短过期时间，或用布隆过滤器提前拦截不存在的 key。",
+    "metadata": {"tag": "redis", "log_type": "问题", "timestamp": 1753628800}
+  },
+  {
+    "id": "doc-redis-avalanche",
+    "content": "处理缓存雪崩：大量缓存 key 同一时间过期导致请求打爆数据库，给过期时间加随机抖动，避免集中失效。",
+    "metadata": {"tag": "redis", "log_type": "问题", "timestamp": 1753801600}
+  },
+  {
+    "id": "doc-redis-breakdown",
+    "content": "处理缓存击穿：某个热点 key 过期瞬间大量并发请求穿透到数据库，用互斥锁或逻辑过期只让一个请求去回源。",
+    "metadata": {"tag": "redis", "log_type": "问题", "timestamp": 1753974400}
+  },
+  {
+    "id": "doc-redis-lock",
+    "content": "用 Redis 的 setnx 加过期时间实现了分布式锁，配合 Lua 脚本保证加锁和释放的原子性，防止分布式下并发扣减超卖。",
+    "metadata": {"tag": "redis", "log_type": "开发", "timestamp": 1754147200}
+  },
+  {
+    "id": "doc-vue3-composition",
+    "content": "用 Vue3 组合式 API 开发列表页，setup 里用 ref、reactive 声明响应式数据，watch 监听变化，逻辑按功能抽成 composable 复用。",
+    "metadata": {"tag": "vue", "log_type": "开发", "timestamp": 1754320000}
+  },
+  {
+    "id": "doc-vue3-props-emit",
+    "content": "用 props 接收父组件传值、emit 向父组件发事件，实现 Vue3 父子组件通信，单向数据流保证状态可追踪。",
+    "metadata": {"tag": "vue", "log_type": "开发", "timestamp": 1754492800}
+  },
+  {
+    "id": "doc-vue3-pinia",
+    "content": "用 Pinia 做 Vue3 全局状态管理，定义 store 存用户信息和 token，组件里直接调用 store 的 state 和 actions。",
+    "metadata": {"tag": "vue", "log_type": "开发", "timestamp": 1754665600}
+  },
+  {
+    "id": "doc-vue3-lifecycle",
+    "content": "梳理了 Vue3 生命周期钩子：onMounted、onUpdated、onUnmounted 等，在 onMounted 里发请求加载初始数据。",
+    "metadata": {"tag": "vue", "log_type": "学习", "timestamp": 1754838400}
+  },
+  {
+    "id": "doc-vue3-responsive",
+    "content": "理解了 Vue3 响应式原理：用 Proxy 代理对象拦截 get 和 set，实现数据变化自动触发视图更新，替代 Vue2 的 defineProperty。",
+    "metadata": {"tag": "vue", "log_type": "学习", "timestamp": 1755011200}
+  },
+  {
+    "id": "doc-auth-jwt",
+    "content": "实现了 JWT 登录认证：用户登录成功返回 token，前端每次请求在 Authorization 头带上 token，后端解析校验签发用户身份。",
+    "metadata": {"tag": "安全", "log_type": "开发", "timestamp": 1755184000}
+  },
+  {
+    "id": "doc-auth-security",
+    "content": "配置了 SpringSecurity 过滤器链，放行登录注册接口，其余接口走 JWT 校验，配置无状态会话不存 Session。",
+    "metadata": {"tag": "安全", "log_type": "开发", "timestamp": 1755356800}
+  },
+  {
+    "id": "doc-auth-password",
+    "content": "用户密码用 BCrypt 加密存储，注册时 encode 保存、登录时 matches 校验，数据库不存明文密码。",
+    "metadata": {"tag": "安全", "log_type": "开发", "timestamp": 1755529600}
+  },
+  {
+    "id": "doc-auth-rbac",
+    "content": "设计了 RBAC 角色权限模型：用户关联角色、角色关联权限，登录后根据角色查权限，控制菜单和接口访问。",
+    "metadata": {"tag": "安全", "log_type": "开发", "timestamp": 1755702400}
+  },
+  {
+    "id": "doc-docker-image",
+    "content": "把后端服务打成 Docker 镜像，编写 Dockerfile 分阶段构建，先编译打包再把 jar 复制到运行镜像，减小镜像体积。",
+    "metadata": {"tag": "部署", "log_type": "开发", "timestamp": 1755875200}
+  },
+  {
+    "id": "doc-docker-compose",
+    "content": "用 docker-compose 编排 PostgreSQL、Redis 和后端服务，定义服务依赖和端口映射，一条命令启动整套开发环境。",
+    "metadata": {"tag": "部署", "log_type": "开发", "timestamp": 1756048000}
+  },
+  {
+    "id": "doc-ci-cd",
+    "content": "搭建了 CI/CD 流水线：push 代码触发自动构建、跑单测、打镜像并部署到测试环境，减少人工发布出错的概率。",
+    "metadata": {"tag": "部署", "log_type": "开发", "timestamp": 1756220800}
+  },
+  {
+    "id": "doc-git-flow",
+    "content": "梳理了 Git 分支管理：main 稳定分支、feature 功能分支、hotfix 紧急修复分支，用 pull request 做代码评审后合并。",
+    "metadata": {"tag": "部署", "log_type": "学习", "timestamp": 1756393600}
+  },
+  {
+    "id": "doc-err-npe",
+    "content": "修复了一个空指针异常 NPE：service 返回的 user 对象为 null 时直接调用 getName 导致崩溃，加判空或 Optional 兜底后解决。",
+    "metadata": {"tag": "问题排查", "log_type": "问题", "timestamp": 1756566400}
+  },
+  {
+    "id": "doc-err-slow-query",
+    "content": "定位到接口响应慢是慢查询导致：某张表数据量增大后缺索引，用 EXPLAIN 分析执行计划，补索引后接口延迟下降明显。",
+    "metadata": {"tag": "问题排查", "log_type": "问题", "timestamp": 1756739200}
+  },
+  {
+    "id": "doc-err-oom",
+    "content": "排查了内存溢出 OOM：一次性把大表数据全部加载进内存导致堆溢出，改成流式分批查询，控制单批大小后不再溢出。",
+    "metadata": {"tag": "问题排查", "log_type": "问题", "timestamp": 1756912000}
+  },
+  {
+    "id": "doc-err-timeout",
+    "content": "处理外部接口调用超时：HttpClient 没设超时时间导致线程阻塞，给请求设置连接超时和读取超时，并加了降级兜底。",
+    "metadata": {"tag": "问题排查", "log_type": "问题", "timestamp": 1757084800}
+  },
+  {
+    "id": "doc-python-fastapi",
+    "content": "用 FastAPI 写 AI 微服务接口，Pydantic 做请求响应校验，统一返回 Result 结构，用 sse-starlette 支持 SSE 流式输出。",
+    "metadata": {"tag": "python", "log_type": "开发", "timestamp": 1757257600}
+  },
+  {
+    "id": "doc-python-chromadb",
+    "content": "用 ChromaDB 做向量库，把文档向量化后写入 collection，查询时按余弦相似度返回 top-k 相似文档。",
+    "metadata": {"tag": "python", "log_type": "开发", "timestamp": 1757430400}
+  },
+  {
+    "id": "doc-ai-rag",
+    "content": "理解了 RAG 检索增强生成：先从知识库检索相关片段，再把片段拼进 Prompt 交给大模型生成带引用的回答，减少幻觉。",
+    "metadata": {"tag": "ai", "log_type": "学习", "timestamp": 1757603200}
+  },
+  {
+    "id": "doc-ai-embedding",
+    "content": "用本地 bge-m3 模型把文本向量化成 1024 维向量，语义相近的文本向量距离更近，供向量检索召回使用。",
+    "metadata": {"tag": "ai", "log_type": "学习", "timestamp": 1757776000}
+  },
+  {
+    "id": "doc-ai-rerank",
+    "content": "用 bge-reranker 对粗排召回结果做精排，cross-encoder 直接算 query 和文档的相关度分数，把最相关文档排到前面。",
+    "metadata": {"tag": "ai", "log_type": "学习", "timestamp": 1757948800}
+  },
+  {
+    "id": "doc-ai-bm25",
+    "content": "实现了 BM25 关键词检索，用 jieba 分词后按词频和逆文档频率算相关性，与向量检索互补，专抓精确关键词命中。",
+    "metadata": {"tag": "ai", "log_type": "学习", "timestamp": 1758121600}
+  },
+  {
+    "id": "doc-extra-cache-expire",
+    "content": "给 Redis 缓存设了 30 分钟的过期时间，过期后重新查库回填，但过期时间设太短会导致缓存频繁失效、命中率下降。",
+    "metadata": {"tag": "redis", "log_type": "开发", "timestamp": 1758294400}
+  },
+  {
+    "id": "doc-extra-cache-key",
+    "content": "设计缓存 key 时用「业务前缀 + 主键」拼接，避免不同业务之间 key 冲突，也方便批量清理某类缓存。",
+    "metadata": {"tag": "redis", "log_type": "开发", "timestamp": 1758467200}
+  },
+  {
+    "id": "doc-extra-index-composite",
+    "content": "给 user 表建了 (name, age) 联合索引，联合索引要遵循最左前缀原则，否则 where 里跳列就命中不了索引。",
+    "metadata": {"tag": "数据库", "log_type": "开发", "timestamp": 1758640000}
+  },
+  {
+    "id": "doc-extra-index-covering",
+    "content": "用覆盖索引避免回表：查询要返回的列都包含在索引里时，PostgreSQL 直接从索引取数据，不再回表查堆。",
+    "metadata": {"tag": "数据库", "log_type": "开发", "timestamp": 1758812800}
+  },
+  {
+    "id": "doc-extra-vue-computed",
+    "content": "Vue3 的 computed 会缓存计算结果，只有依赖的数据变化才重新计算，比模板里直接调用方法更高效。",
+    "metadata": {"tag": "vue", "log_type": "学习", "timestamp": 1758985600}
+  },
+  {
+    "id": "doc-extra-vue-watch",
+    "content": "Vue3 的 watch 监听响应式数据变化后执行副作用，可以配置 deep 深度监听和 immediate 立即执行。",
+    "metadata": {"tag": "vue", "log_type": "学习", "timestamp": 1759158400}
+  },
+  {
+    "id": "doc-extra-spring-bean",
+    "content": "Spring Bean 默认是单例，prototype 作用域每次获取都返回新实例；注意不要在单例 Bean 里保存可变状态。",
+    "metadata": {"tag": "spring", "log_type": "学习", "timestamp": 1759331200}
+  },
+  {
+    "id": "doc-extra-spring-lazy",
+    "content": "用 @Lazy 注解延迟 Bean 的初始化，可以缓解循环依赖，也能让启动更快，代价是首次使用时才创建。",
+    "metadata": {"tag": "spring", "log_type": "学习", "timestamp": 1759504000}
+  },
+  {
+    "id": "doc-extra-java-parallel",
+    "content": "用 parallelStream 并行处理集合能提升吞吐，但要注意线程安全和任务切分开销，小集合反而可能更慢。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1759676800}
+  },
+  {
+    "id": "doc-extra-java-lambda",
+    "content": "Lambda 表达式配合函数式接口让代码更简洁，再结合方法引用，能替代大量匿名内部类的样板代码。",
+    "metadata": {"tag": "java", "log_type": "学习", "timestamp": 1759849600}
+  },
+  {
+    "id": "doc-extra-mp-ar",
+    "content": "MyBatis-Plus 的 ActiveRecord 模式让实体类继承 Model，直接调用实体自己的 CRUD 方法，少写一层 Service。",
+    "metadata": {"tag": "mybatis", "log_type": "学习", "timestamp": 1760022400}
+  },
+  {
+    "id": "doc-extra-auth-session",
+    "content": "传统的 Session 会话认证在服务端存登录状态，配合 Cookie 传递 sessionId，与无状态 JWT 方案是两种思路。",
+    "metadata": {"tag": "安全", "log_type": "学习", "timestamp": 1760195200}
+  }
+]

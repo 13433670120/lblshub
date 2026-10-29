@@ -79,9 +79,14 @@ def build_metadata_filter(
 class VectorStore:
     """ChromaDB 向量库封装（懒加载客户端 + collection）。"""
 
-    def __init__(self, collection_name: str | None = None) -> None:
+    def __init__(
+        self,
+        collection_name: str | None = None,
+        persist_dir: str | None = None,
+    ) -> None:
         cfg = get_settings().chroma
-        self._persist_dir = cfg.persist_dir
+        # 允许覆盖持久化目录（第 5 轮评估用独立目录，避免污染生产知识库），缺省走配置
+        self._persist_dir = persist_dir or cfg.persist_dir
         # 允许覆盖 collection 名（如独立报错库 code_error_log）；缺省走知识库 collection
         self._collection_name = collection_name or cfg.collection_name
         self._client: chromadb.ClientAPI | None = None
