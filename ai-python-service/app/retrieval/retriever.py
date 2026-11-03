@@ -47,6 +47,7 @@ from app.retrieval.vector_store import (
     build_metadata_filter,
     get_vector_store,
 )
+from app.utils import tracing
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +217,9 @@ class HybridRetriever:
 
         ranked_lists: list[list[dict]] = []
         weights: list[float] = []
+        # 各路召回结果缓存，供结束时记录召回条数（第 6 轮可观测）
+        vector_hits: list[dict] = []
+        bm25_hits: list[dict] = []
 
         # 1. 向量召回
         if use_vector:
@@ -273,6 +277,14 @@ class HybridRetriever:
 
         # 5. 最终截断 top_k
         final = candidates[:final_top_k]
+
+        # 第 6 轮可观测：把检索各环节耗时 + 召回条数写入当前 trace（无 trace 时静默 no-op）
+        tracing.record_retrieval(
+            timings,
+            recall_count=len(final),
+            vector_hits=len(vector_hits),
+            bm25_hits=len(bm25_hits),
+        )
 
         logger.info(
             "retrieve 完成 query=%r 命中=%d 各环节耗时(ms)=%s",

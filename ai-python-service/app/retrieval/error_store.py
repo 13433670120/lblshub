@@ -20,6 +20,7 @@ from functools import lru_cache
 from app.config import get_settings
 from app.core.embedding import get_embedding_client
 from app.retrieval.vector_store import VectorStore
+from app.utils import tracing
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +54,13 @@ class ErrorLogStore:
     def search(self, code: str, top_k: int | None = None) -> list[dict]:
         """向量检索历史报错案例，返回带 metadata(count/error_type/...) 的 [{id, document, metadata, score}]。"""
         n = top_k if top_k is not None else get_settings().error_log.top_k
-        q_vec = self._embedding.embed_query(code)
-        return self._store.query(q_vec, top_k=n)
+        # 第 6 轮可观测：记录报错库检索耗时 + 召回条数（无 trace 时静默 no-op）。
+        # recall_count 必须在 with 块内写入：span.__exit__ 退出时才快照 meta 到 Stage。
+        with tracing.span("error_search") as meta:
+            q_vec = self._embedding.embed_query(code)
+            hits = self._store.query(q_vec, top_k=n)
+            meta["recall_count"] = len(hits)
+        return hits
 
     def archive(
         self,

@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-from functools import lru_cache
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -217,17 +217,42 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return result
 
 
-@lru_cache
+# 配置缓存：存 config.yaml 的 mtime_ns 与对应 Settings 对象。
+# 不用 functools.lru_cache（那会永久缓存），改用 mtime 检测实现「改配置不重启」热加载。
+_cache: dict[str, Any] = {"mtime": None, "settings": None}
+# 重建 Settings 的互斥锁：并发请求在同一时刻检测到 mtime 变化时，只让一个线程重建，
+# 其余线程拿到锁后二次检查发现已是最新，直接复用，避免重复解析 YAML（结果虽等价但浪费 IO）。
+_cache_lock = threading.Lock()
+
+
+def _config_mtime() -> int | None:
+    """返回 config.yaml 的修改时间戳（纳秒），文件不存在返回 None。"""
+    try:
+        return CONFIG_YAML_PATH.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 def get_settings() -> Settings:
-    """返回全局唯一 Settings（惰性加载 + 缓存）。
+    """读取并合并配置；config.yaml 的 mtime 变化时自动重载（改配置不重启）。
 
-    首次调用读取 config.yaml 与 .env 并合并，后续直接返回缓存对象。
+    每次调用只做一次 ``stat``（廉价）；仅在 mtime 变化时才重新解析 YAML + .env
+    并重建 Settings 对象，平时直接返回缓存对象。因此业务代码每次调用
+    ``get_settings()`` 都能拿到最新配置，检索 TopN / 重排数量 / Prompt 模板 /
+    模型参数等改完 config.yaml 即时生效，无需重启服务。
+
+    并发安全：采用双检锁——热路径（mtime 未变）不加锁直接返回缓存；仅在需要重建时
+    才加锁，并在锁内二次检查，避免多个线程重复重建。
     """
-    yaml_data = _load_yaml()
-    env = _EnvSettings()
-    merged = _deep_merge(yaml_data, _env_overrides(env))
-    return Settings(**merged)
+    mtime = _config_mtime()
+    if _cache.get("settings") is not None and _cache.get("mtime") == mtime:
+        return _cache["settings"]
 
-
-# 模块级便捷访问，等价于 get_settings()（同一份缓存对象）
-settings = get_settings()
+    with _cache_lock:
+        if _cache.get("settings") is None or _cache.get("mtime") != mtime:
+            yaml_data = _load_yaml()
+            env = _EnvSettings()
+            merged = _deep_merge(yaml_data, _env_overrides(env))
+            _cache["settings"] = Settings(**merged)
+            _cache["mtime"] = mtime
+    return _cache["settings"]

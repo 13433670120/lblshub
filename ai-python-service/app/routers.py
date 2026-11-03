@@ -11,6 +11,7 @@ SSE 流式事件约定（客户端据此解析）：
     + event=related_errors  data=[历史报错案例]（仅代码分析，含 count 高频次数）
     + event=citations       data=[引用溯源]   （仅检索类：问答 / 复盘；在首个 delta 前发送）
     + event=delta           data={"content": 增量文本}
+    + event=trace           data={traceInfo 完整 JSON}（第 6 轮：各阶段耗时/召回条数/token 用量，done 前发送）
     + event=done            data={"status":"ok"}
     + event=error           data={"message": 错误信息}
 """
@@ -40,6 +41,7 @@ from app.schemas.chat import (
 )
 from app.schemas.common import Result
 from app.services import api_doc, code_analysis, error_archive, knowledge_qa, log_generate, summary
+from app.utils import tracing
 from app.workflow import graph as chat_graph
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,18 @@ router = APIRouter(prefix="/api/ai", tags=["AI"])
 def _sse(event: str, data) -> dict:
     """构造一条 SSE 事件（data 自动 JSON 序列化，供 EventSourceResponse 使用）。"""
     return {"event": event, "data": json.dumps(data, ensure_ascii=False)}
+
+
+def _finish_stream() -> Iterator[dict]:
+    """流式正常收尾：先发 ``trace`` 事件（完整 traceInfo，供阶段四 Java 落库 traceInfo 字段），再发 ``done``。
+
+    放在所有 delta 之后调用——此时 LLM 流已消费完，token 用量已记录，traceInfo 是完整的。
+    无 trace 上下文（脚本直接驱动生成器）时跳过 trace 事件，只发 done，保证不报错。
+    """
+    trace = tracing.get_trace()
+    if trace is not None:
+        yield _sse("trace", trace.to_dict())
+    yield _sse("done", {"status": "ok"})
 
 
 # ---------------------------------------------------------------------------
@@ -81,7 +95,7 @@ def knowledge_qa_stream(req: KnowledgeQARequest) -> EventSourceResponse:
             yield _sse("citations", citations)
             for token in tokens:
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001 - 流式开始后无法返回 JSON，改用 error 事件
             logger.exception("knowledge-qa 流式失败")
             yield _sse("error", {"message": str(exc)})
@@ -134,7 +148,7 @@ def summary_stream(req: SummaryRequest) -> EventSourceResponse:
             yield _sse("citations", citations)
             for token in tokens:
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001
             logger.exception("summary 流式失败")
             yield _sse("error", {"message": str(exc)})
@@ -156,7 +170,7 @@ def log_generate_stream(req: LogGenerateRequest) -> EventSourceResponse:
         try:
             for token in log_generate.stream_generate(req.description):
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001
             logger.exception("log-generate 流式失败")
             yield _sse("error", {"message": str(exc)})
@@ -191,7 +205,7 @@ def code_analysis_stream(req: CodeAnalysisRequest) -> EventSourceResponse:
             yield _sse("related_errors", related_errors)
             for token in tokens:
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001
             logger.exception("code-analysis 流式失败")
             yield _sse("error", {"message": str(exc)})
@@ -228,7 +242,7 @@ def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
         try:
             for token in api_doc.stream_generate(req.code):
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001
             logger.exception("api-doc 流式失败")
             yield _sse("error", {"message": str(exc)})
@@ -284,7 +298,7 @@ def chat_stream(req: ChatRequest) -> EventSourceResponse:
                 yield _sse("citations", outcome.preamble["citations"])
             for token in outcome.tokens:
                 yield _sse("delta", {"content": token})
-            yield _sse("done", {"status": "ok"})
+            yield from _finish_stream()
         except Exception as exc:  # noqa: BLE001
             logger.exception("chat 流式失败")
             yield _sse("error", {"message": str(exc)})

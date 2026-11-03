@@ -38,6 +38,7 @@
 | `related_errors` | `[{error_type, fingerprint, count, ...}]` | 仅代码分析，历史同类报错（含高频次数） |
 | `citations` | `[{id, content, score, source, metadata}]` | 仅检索类（问答/复盘），在首个 delta 前发送 |
 | `delta` | `{"content": "增量文本"}` | LLM 逐 token 增量 |
+| `trace` | `{trace_id, chat_type, duration_ms, tokens, stages}` | 第 6 轮新增：完整 traceInfo（各阶段耗时/召回条数/token 用量），在 `done` 前发送 |
 | `done` | `{"status": "ok"}` | 正常结束 |
 | `error` | `{"message": "错误信息"}` | 流式过程中出错 |
 
@@ -299,4 +300,47 @@
 ```
 
 LLM 分类为 `summary` 后走复盘链路，响应 `data.chat_type` 为 `"summary"`。
+
+---
+
+## 7. 可观测与配置热加载（第 6 轮）
+
+### 7.1 traceId 全链路追踪
+
+每个 AI 请求生成唯一 `traceId`，贯穿「查询/意图分类 → 召回 → 重排 → LLM」各阶段，
+记录各阶段耗时、召回条数、token 用量。
+
+- **请求头 `X-Trace-Id`（可选）**：阶段四 Java 传入自有 traceId，Python 复用并贯穿全链路；不传则 Python 本地生成。
+- **响应头 `X-Trace-Id`**：本次请求的 traceId（流式 / 非流式均回写）。
+- **响应头 `X-Trace-Info`（仅非流式）**：完整 traceInfo JSON（各阶段耗时 / 召回条数 / token 用量），
+  供阶段四 Java 落库 `ai_chat_record.traceInfo`。
+- **SSE `trace` 事件（仅流式）**：在 `done` 前下发完整 traceInfo JSON（流结束时 token 用量已齐全），
+  供阶段四「流结束落库」使用。
+
+### 7.2 结构化 trace 日志
+
+一次请求结束时输出一行 JSON（logger 名 `app.trace`，纯 JSON 无前缀），按 `trace_id` 即可还原全链路耗时：
+
+```json
+{"trace_id": "754e80294ede43d2", "chat_type": "knowledge_qa", "duration_ms": 1234.5,
+ "tokens": {"prompt": 120, "completion": 300, "total": 420},
+ "stages": [
+   {"name": "classify", "duration_ms": 320.1},
+   {"name": "retrieval", "duration_ms": 45.2, "recall_count": 5, "vector_hits": 5, "bm25_hits": 4,
+    "embed_ms": 10.1, "vector_recall_ms": 8.2, "bm25_recall_ms": 3.1, "fusion_ms": 0.4, "rerank_ms": 23.4},
+   {"name": "llm", "duration_ms": 850.3, "model": "deepseek-chat"}
+ ]}
+```
+
+> 分层约束（遵守 CLAUDE.md）：Python 侧只产出结构化 trace 日志，不直接写业务库 `ai_chat_record`；
+> 落库由阶段四 Java 完成。
+>
+> 阶段耗时口径：`stages` 为扁平列表，存在父子阶段（如 `classify` 内部包含 `llm` 子阶段，耗时存在包含关系）。
+> 精确总耗时以顶层 `duration_ms` 为准，勿对 `stages` 各阶段时长简单求和。
+
+### 7.3 配置热加载
+
+Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature / max_tokens / timeout）等
+全部外置到 `config.yaml`，修改后**无需重启**即时生效（按文件 mtime 自动重载）。
+敏感信息（api_key / base_url 等）仍在 `.env`，切换供应商需重启。
 

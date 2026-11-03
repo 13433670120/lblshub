@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
 from app.schemas.chat import ChatType
+from app.utils import tracing
 
 # 别名归一化表：LLM 可能输出英文枚举名、中文名或近义说法，统一归一到 5 类枚举值。
 # 同一类目内多个别名指向同一 target，因此子串匹配顺序不影响跨类正确性。
@@ -82,8 +83,14 @@ def classify_intent(query: str) -> str:
         {"role": "system", "content": render_prompt(cfg.prompts.intent_classify_system)},
         {"role": "user", "content": render_prompt(cfg.prompts.intent_classify_user, query=query)},
     ]
-    raw = get_llm_client().chat(messages, temperature=cfg.router.temperature)
-    return normalize_intent(raw) or cfg.router.fallback_type
+    # 第 6 轮可观测：记录「查询/意图分类」阶段耗时（含其内部 LLM 调用），并回填命中类型。
+    # 注意：classify 与内层 llm 是父子阶段（classify 耗时包含 llm 子耗时），二者存在包含关系；
+    # 阶段四若需精确累计各阶段耗时，应以顶层 duration_ms 为准，勿对父子阶段简单相加。
+    with tracing.span("classify"):
+        raw = get_llm_client().chat(messages, temperature=cfg.router.temperature)
+    chat_type = normalize_intent(raw) or cfg.router.fallback_type
+    tracing.set_chat_type(chat_type)
+    return chat_type
 
 
 # 启动时校验兜底链路必须是合法枚举值，避免配错导致 LangGraph 路由到不存在的节点。

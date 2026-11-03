@@ -32,6 +32,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.schemas.chat import ChatType
 from app.services import api_doc, code_analysis, knowledge_qa, log_generate, summary
+from app.utils import tracing
 from app.workflow.router import classify_intent
 
 
@@ -239,6 +240,8 @@ def build_state(
 def run_chat(state: dict) -> ChatOutcome:
     """非流式：跑完整 graph.invoke，返回归一化输出。"""
     final = get_graph().invoke(state)
+    # 第 6 轮可观测：回填最终命中链路类型（显式指定时 classify 节点会跳过，这里兜底回填）
+    tracing.set_chat_type(final["chat_type"])
     return ChatOutcome(
         chat_type=final["chat_type"],
         content=final.get("content", ""),
@@ -295,4 +298,5 @@ def stream_chat(state: dict) -> StreamOutcome:
     保证流式与非流式的路由口径一致。
     """
     chat_type = _resolve_chat_type(state)
+    tracing.set_chat_type(chat_type)
     return _dispatch_stream(chat_type, state)
