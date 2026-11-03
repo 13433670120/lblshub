@@ -11,8 +11,8 @@
 
 - LangGraph 只做编排；混合检索 / RRF / 重排保持第 3 轮手写实现，不依赖 LangChain 一键封装。
 - 图节点只调用 4A 轮 services 层函数，不重复业务逻辑。
-- 检索结果（文档 + score + source）由 services 折叠进 ``citations``；``docs`` 作为
-  检索中间产物字段保留，供第 6 轮可观测（召回条数 / 耗时落库）时补全。
+- 检索结果（文档 + score + source）由 services 折叠进 ``citations``（引用溯源）；
+  检索各环节耗时 / 召回条数由第 6 轮的 tracing 模块（app.utils.tracing）统一记录。
 
 对外入口：
 
@@ -24,9 +24,8 @@
 """
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, field
-from typing import Annotated, Any, TypedDict
+from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
@@ -36,16 +35,9 @@ from app.utils import tracing
 from app.workflow.router import classify_intent
 
 
-def _merge_timings(current: dict | None, update: dict | None) -> dict:
-    """``timings`` 通道的自定义 reducer：跨节点合并各阶段耗时（同 key 后写覆盖）。"""
-    merged = dict(current or {})
-    merged.update(update or {})
-    return merged
-
-
 class GraphState(TypedDict, total=False):
     """LangGraph 状态（对应 stage-3 第 4B 轮约定：query / chatType / 检索结果 /
-    生成结果 / citations / 耗时）。"""
+    生成结果 / citations）。"""
 
     query: str
     chat_type: str
@@ -56,14 +48,11 @@ class GraphState(TypedDict, total=False):
     log_type: str | None
     start_time: int | None
     end_time: int | None
-    # 检索中间产物（本轮回落到 citations；第 6 轮可观测补全召回条数/耗时）
-    docs: list[dict]
     # 输出
     content: str                          # 生成结果主文本
     citations: list[dict]                 # 引用溯源（检索类链路）
     meta: dict[str, Any]                  # 附加元信息
     related_errors: list[dict]            # 历史同类报错（代码分析）
-    timings: Annotated[dict[str, float], _merge_timings]   # 各节点耗时（秒）
 
 
 @dataclass
@@ -97,13 +86,11 @@ def _classify(state: GraphState) -> dict:
     """分类节点：已显式指定 chatType 时跳过；否则 LLM 分类意图。"""
     if state.get("chat_type"):
         return {}
-    t0 = time.perf_counter()
     chat_type = classify_intent(state["query"])
-    return {"chat_type": chat_type, "timings": {"classify": round(time.perf_counter() - t0, 4)}}
+    return {"chat_type": chat_type}
 
 
 def _knowledge_qa_node(state: GraphState) -> dict:
-    t0 = time.perf_counter()
     result = knowledge_qa.answer(
         state["query"],
         tags=state.get("tags"),
@@ -114,12 +101,10 @@ def _knowledge_qa_node(state: GraphState) -> dict:
     return {
         "content": result.answer,
         "citations": result.citations,
-        "timings": {"knowledge_qa": round(time.perf_counter() - t0, 4)},
     }
 
 
 def _summary_node(state: GraphState) -> dict:
-    t0 = time.perf_counter()
     result = summary.summarize(
         state.get("period", "week"),
         tags=state.get("tags"),
@@ -137,18 +122,15 @@ def _summary_node(state: GraphState) -> dict:
             "end_time": result.end_time,
             "focus": result.focus,
         },
-        "timings": {"summary": round(time.perf_counter() - t0, 4)},
     }
 
 
 def _log_generate_node(state: GraphState) -> dict:
-    t0 = time.perf_counter()
     content = log_generate.generate(state["query"])
-    return {"content": content, "timings": {"log_generate": round(time.perf_counter() - t0, 4)}}
+    return {"content": content}
 
 
 def _code_analysis_node(state: GraphState) -> dict:
-    t0 = time.perf_counter()
     result = code_analysis.analyze(state["query"])
     return {
         "content": result.content,
@@ -159,14 +141,12 @@ def _code_analysis_node(state: GraphState) -> dict:
             "solution": result.solution,
         },
         "related_errors": result.related_errors,
-        "timings": {"code_analysis": round(time.perf_counter() - t0, 4)},
     }
 
 
 def _api_doc_node(state: GraphState) -> dict:
-    t0 = time.perf_counter()
     content = api_doc.generate(state["query"])
-    return {"content": content, "timings": {"api_doc": round(time.perf_counter() - t0, 4)}}
+    return {"content": content}
 
 
 _CHAIN_NODES = ("knowledge_qa", "summary", "log_generate", "code_analysis", "api_doc")
