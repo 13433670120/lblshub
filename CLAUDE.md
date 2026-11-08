@@ -145,6 +145,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 - 接口统一规范、全局异常捕获、参数校验
 - AI 能力模块化封装（可插拔，企业级思想）
 - AI 全链路可观测与工程治理（traceId、缓存、降级、配置化）
+- Docker 容器化部署（三端 Dockerfile + docker-compose 一键编排 PostgreSQL + Redis + 三端，见阶段六）
 
 ## 开发规范与工作流
 
@@ -161,6 +162,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 - 阶段三：Python AI 微服务开发（企业级检索主线）⬜ 待开始（规划见 TargetMDDirectory/stage/stage-3.md）
 - 阶段四：跨服务联调（Java WebClient ↔ Python）⬜ 待开始（规划见 TargetMDDirectory/stage/stage-4.md）
 - 阶段五：前端页面开发 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-5.md）
+- 阶段六：Docker 容器化部署 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-6.md）
 
 后续开发顺序：
 1. Python AI 能力开发（阶段三，企业级检索主线，分步迭代）：
@@ -172,6 +174,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 2. 跨服务联调（阶段四）
 3. 前端页面开发（阶段五；传统 CRUD 页面只依赖阶段二接口，可在阶段三期间并行开发）
 4. 项目优化与文档完善
+5. Docker 容器化部署（阶段六，docker-compose 一键编排 PostgreSQL + Redis + 三端，见 stage-6.md）
 
 ## 绝对禁止事项
 
