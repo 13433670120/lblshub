@@ -19,3 +19,6 @@ jieba==0.42.1
 # LangGraph 编排 + 意图路由（第 4B 轮）
 langchain==1.4.7
 langgraph==1.2.17
+
+# Redis 结果缓存（第 7 轮工程治理）
+redis==5.3.1

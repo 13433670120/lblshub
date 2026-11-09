@@ -13,6 +13,8 @@ from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
 from app.services._base import format_context, to_citations
+from app.utils import cache as result_cache
+from app.utils import fallback
 
 
 @dataclass
@@ -59,6 +61,17 @@ def build_messages(query: str, docs: list[dict]) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _key(query: str, tags: list[str] | None, log_type: str | None, start_time: int | None, end_time: int | None) -> str:
+    """构造缓存 key：问题 + 检索过滤（tags 排序保证顺序无关）+ 配置指纹（见 cache.build_key）。"""
+    return result_cache.build_key("knowledge_qa", {
+        "query": query,
+        "tags": sorted(tags) if tags else [],
+        "log_type": log_type,
+        "start_time": start_time,
+        "end_time": end_time,
+    })
+
+
 def answer(
     query: str,
     *,
@@ -67,10 +80,20 @@ def answer(
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> KnowledgeQAResult:
-    """非流式问答，返回 answer + citations。"""
-    docs = retrieve_docs(query, tags=tags, log_type=log_type, start_time=start_time, end_time=end_time)
-    text = get_llm_client().chat(build_messages(query, docs))
-    return KnowledgeQAResult(answer=text, citations=to_citations(docs))
+    """非流式问答，返回 answer + citations。
+
+    结果走 Redis 缓存（第 7 轮）：相同问题 + 相同过滤条件命中缓存直接返回，跳过检索 + LLM；
+    LLM 超时 / 报错时降级返回检索结果（不抛 500）。
+    """
+    cache = result_cache.get_result_cache()
+    key = _key(query, tags, log_type, start_time, end_time)
+
+    def compute() -> KnowledgeQAResult:
+        docs = retrieve_docs(query, tags=tags, log_type=log_type, start_time=start_time, end_time=end_time)
+        text = fallback.call_llm("knowledge_qa", build_messages(query, docs), retrieval_docs=docs)
+        return KnowledgeQAResult(answer=text, citations=to_citations(docs))
+
+    return result_cache.cached_or_compute(cache, key, compute, lambda d: KnowledgeQAResult(**d))
 
 
 def stream_answer(
@@ -84,9 +107,12 @@ def stream_answer(
     """流式问答：返回 ``(citations, token 迭代器)``。
 
     检索同步完成（citations 立即可得），LLM 回答由 token 迭代器逐段产出，
-    供上层 SSE 依次推送 citations 事件与 delta 事件。
+    供上层 SSE 依次推送 citations 事件与 delta 事件。token 迭代器套了流式降级：
+    流中断时补一条提示，而非让 SSE 抛 error。
     """
     docs = retrieve_docs(query, tags=tags, log_type=log_type, start_time=start_time, end_time=end_time)
     citations = to_citations(docs)
-    tokens = get_llm_client().stream_chat(build_messages(query, docs))
+    tokens = fallback.stream_with_fallback(
+        "knowledge_qa", get_llm_client().stream_chat(build_messages(query, docs))
+    )
     return citations, tokens

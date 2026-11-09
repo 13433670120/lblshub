@@ -17,6 +17,8 @@ from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
 from app.services._base import format_context, to_citations
+from app.utils import cache as result_cache
+from app.utils import fallback
 
 
 @dataclass
@@ -109,6 +111,30 @@ def build_messages(
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def _key(
+    period: str,
+    tags: list[str] | None,
+    log_type: str | None,
+    start_time: int | None,
+    end_time: int | None,
+    focus: str | None,
+) -> str:
+    """构造缓存 key：周期 / 关注点 / 检索过滤 + 配置指纹。
+
+    注意：start_time / end_time 为 None 时（按 period 推算「近 N 天」），key 中该字段为 null，
+    两个未显式传时间的「周复盘」请求因此得到相同 key、命中同一缓存，TTL 内返回同一时间窗口的结果——
+    这是结果缓存的预期取舍：用「窗口冻结」换取跳过检索 + LLM 的开销。
+    """
+    return result_cache.build_key("summary", {
+        "period": period,
+        "focus": focus,
+        "tags": sorted(tags) if tags else [],
+        "log_type": log_type,
+        "start_time": start_time,
+        "end_time": end_time,
+    })
+
+
 def summarize(
     period: str = "week",
     *,
@@ -118,17 +144,26 @@ def summarize(
     end_time: int | None = None,
     focus: str | None = None,
 ) -> SummaryResult:
-    """非流式复盘总结，返回 summary + 时间范围 + citations。"""
-    start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus)
-    text = get_llm_client().chat(build_messages(period, start, end, docs, focus))
-    return SummaryResult(
-        summary=text,
-        period=period,
-        start_time=start,
-        end_time=end,
-        focus=focus,
-        citations=to_citations(docs),
-    )
+    """非流式复盘总结，返回 summary + 时间范围 + citations。
+
+    结果走 Redis 缓存；LLM 超时 / 报错时降级返回检索到的日志片段（不抛 500）。
+    """
+    cache = result_cache.get_result_cache()
+    key = _key(period, tags, log_type, start_time, end_time, focus)
+
+    def compute() -> SummaryResult:
+        start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus)
+        text = fallback.call_llm("summary", build_messages(period, start, end, docs, focus), retrieval_docs=docs)
+        return SummaryResult(
+            summary=text,
+            period=period,
+            start_time=start,
+            end_time=end,
+            focus=focus,
+            citations=to_citations(docs),
+        )
+
+    return result_cache.cached_or_compute(cache, key, compute, lambda d: SummaryResult(**d))
 
 
 def stream_summary(
@@ -144,9 +179,12 @@ def stream_summary(
 
     meta 携带最终生效的时间范围与关注点（period / start_time / end_time / focus），
     供上层在流式开始前下发，弥补流式下无法从 JSON 响应读取时间范围的缺口。
+    token 迭代器套流式降级：流中断补提示，不抛 error。
     """
     start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus)
     citations = to_citations(docs)
-    tokens = get_llm_client().stream_chat(build_messages(period, start, end, docs, focus))
+    tokens = fallback.stream_with_fallback(
+        "summary", get_llm_client().stream_chat(build_messages(period, start, end, docs, focus))
+    )
     meta = {"period": period, "start_time": start, "end_time": end, "focus": focus}
     return citations, tokens, meta

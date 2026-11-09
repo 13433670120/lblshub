@@ -63,6 +63,22 @@ service:
   port: 8000
   log_level: INFO
 
+# 结果缓存（第 7 轮工程治理：热点问题缓存，降低 API 成本与响应延迟）
+# url 属环境相关，走 .env 的 REDIS_URL（默认 redis://localhost:6379/0），不写死在这里
+cache:
+  enabled: true                  # 结果缓存开关；false 时直连 LLM，不做缓存
+  ttl: 3600                      # 缓存有效期（秒），超时自动失效，避免长期返回过期结果
+  key_prefix: "ai:cache"         # Redis key 前缀，与业务数据 / 其他用途隔离
+
+# LLM 降级（第 7 轮工程治理：LLM 超时 / 报错自动降级返回可用结果，不抛 500）
+fallback:
+  enabled: true                  # 降级开关；false 时 LLM 异常直接上抛（便于测试真实失败路径）
+  retrieval_note: "AI 服务暂时不可用，以下为检索到的相关片段，供参考："
+  generation_note: "AI 服务暂时不可用，无法生成内容，请稍后重试。"
+  analysis_note: "AI 服务暂时不可用，无法完成代码分析，请稍后重试。"
+  stream_note: "（AI 服务中断，请稍后重试。）"
+
+
 # -----------------------------------------------------------------------------
 # Prompt 模板（第 4A 轮：5 条功能链路，全部外置，禁止硬编码到代码）
 #

@@ -10,10 +10,10 @@ code_analysis / api_doc），供统一入口 ``/api/ai/chat`` 在未显式指定
 from __future__ import annotations
 
 from app.config import get_settings
-from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
 from app.schemas.chat import ChatType
 from app.utils import tracing
+from app.utils import fallback
 
 # 别名归一化表：LLM 可能输出英文枚举名、中文名或近义说法，统一归一到 5 类枚举值。
 # 同一类目内多个别名指向同一 target，因此子串匹配顺序不影响跨类正确性。
@@ -86,8 +86,9 @@ def classify_intent(query: str) -> str:
     # 第 6 轮可观测：记录「查询/意图分类」阶段耗时（含其内部 LLM 调用），并回填命中类型。
     # 注意：classify 与内层 llm 是父子阶段（classify 耗时包含 llm 子耗时），二者存在包含关系；
     # 阶段四若需精确累计各阶段耗时，应以顶层 duration_ms 为准，勿对父子阶段简单相加。
+    # 第 7 轮降级：LLM 分类失败时回退到 router.fallback_type（try_llm 不抛异常）。
     with tracing.span("classify"):
-        raw = get_llm_client().chat(messages, temperature=cfg.router.temperature)
+        raw, _ = fallback.try_llm(messages, temperature=cfg.router.temperature)
     chat_type = normalize_intent(raw) or cfg.router.fallback_type
     tracing.set_chat_type(chat_type)
     return chat_type

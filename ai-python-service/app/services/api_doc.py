@@ -8,6 +8,8 @@ from __future__ import annotations
 from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
+from app.utils import cache as result_cache
+from app.utils import fallback
 
 
 def build_messages(code: str) -> list[dict]:
@@ -19,10 +21,20 @@ def build_messages(code: str) -> list[dict]:
 
 
 def generate(code: str) -> str:
-    """非流式生成接口文档，返回完整 Markdown 文本。"""
-    return get_llm_client().chat(build_messages(code))
+    """非流式生成接口文档，返回完整 Markdown 文本。
+
+    结果走 Redis 缓存（生成类无检索，降级时返回兜底提示）。
+    """
+    key = result_cache.build_key("api_doc", {"code": code})
+    return result_cache.cached_str(
+        result_cache.get_result_cache(),
+        key,
+        lambda: fallback.call_llm("api_doc", build_messages(code)),
+    )
 
 
 def stream_generate(code: str):
-    """流式生成：逐段产出接口文档（token 迭代器）。"""
-    yield from get_llm_client().stream_chat(build_messages(code))
+    """流式生成：逐段产出接口文档（token 迭代器，套流式降级）。"""
+    yield from fallback.stream_with_fallback(
+        "api_doc", get_llm_client().stream_chat(build_messages(code))
+    )

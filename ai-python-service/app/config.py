@@ -132,6 +132,32 @@ class ServiceSettings(BaseModel):
     log_level: str = "INFO"
 
 
+class CacheSettings(BaseModel):
+    """Redis 结果缓存参数（第 7 轮工程治理，热点问题降本提速）。
+
+    - ``url`` 属环境相关，默认走 ``redis://localhost:6379/0``，可被 .env 的 ``REDIS_URL`` 覆盖；
+    - ``enabled`` / ``ttl`` / ``key_prefix`` 属非敏感结构化参数，写入 config.yaml。
+    """
+
+    enabled: bool = True
+    url: str = "redis://localhost:6379/0"
+    ttl: int = 3600                      # 缓存有效期（秒），超时自动失效
+    key_prefix: str = "ai:cache"         # Redis key 前缀，与其他数据隔离
+
+
+class FallbackSettings(BaseModel):
+    """LLM 降级参数（第 7 轮工程治理，LLM 超时 / 报错自动降级不抛 500）。
+
+    各类链路的兜底话术外置到 config.yaml，保持「配置化」一致性，禁止硬编码在代码里。
+    """
+
+    enabled: bool = True
+    retrieval_note: str = "AI 服务暂时不可用，以下为检索到的相关片段，供参考："
+    generation_note: str = "AI 服务暂时不可用，无法生成内容，请稍后重试。"
+    analysis_note: str = "AI 服务暂时不可用，无法完成代码分析，请稍后重试。"
+    stream_note: str = "（AI 服务中断，请稍后重试。）"
+
+
 class Settings(BaseModel):
     """顶层配置聚合，业务代码统一通过 get_settings() 访问。
 
@@ -147,6 +173,8 @@ class Settings(BaseModel):
     router: RouterSettings = Field(default_factory=RouterSettings)
     models: ModelSettings = Field(default_factory=ModelSettings)
     service: ServiceSettings = Field(default_factory=ServiceSettings)
+    cache: CacheSettings = Field(default_factory=CacheSettings)
+    fallback: FallbackSettings = Field(default_factory=FallbackSettings)
 
 
 class _EnvSettings(BaseSettings):
@@ -166,6 +194,7 @@ class _EnvSettings(BaseSettings):
     llm_base_url: str = ""
     llm_model: str = ""
     chroma_db_path: str = ""
+    redis_url: str = ""
     ai_service_host: str = ""
     ai_service_port: int | None = None
 
@@ -194,6 +223,9 @@ def _env_overrides(env: _EnvSettings) -> dict[str, Any]:
 
     if env.chroma_db_path:
         overrides["chroma"] = {"persist_dir": env.chroma_db_path}
+
+    if env.redis_url:
+        overrides["cache"] = {"url": env.redis_url}
 
     service: dict[str, Any] = {}
     if env.ai_service_host:

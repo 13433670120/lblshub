@@ -17,6 +17,8 @@ from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.core.prompts import render_prompt
 from app.services._base import extract_exception_type
+from app.utils import cache as result_cache
+from app.utils import fallback
 
 
 @dataclass
@@ -111,9 +113,10 @@ def extract_error_info(code: str) -> dict:
         {"role": "system", "content": render_prompt(prompts.error_extract_system)},
         {"role": "user", "content": render_prompt(prompts.error_extract_user, code=code)},
     ]
-    # 提取用低温度，结果更稳定
-    raw = get_llm_client().chat(messages, temperature=0.0)
-    data = _parse_json(raw)
+    # 提取用低温度，结果更稳定；LLM 失败时降级：只用正则提取的 error_type，
+    # root_cause / solution 置空（不因 LLM 抖动导致整请求 500）
+    raw, _ = fallback.try_llm(messages, temperature=0.0)
+    data = _parse_json(raw or "")
 
     error_type = error_type or (data.get("error_type") or "").strip() or "未知错误"
     return {
@@ -131,27 +134,39 @@ def extract_error_info(code: str) -> dict:
 # 真正的冲突风险点在 root_cause / solution：它们同时出现在正文（content 里的「报错原因/修复方案」）和结构化 meta（root_cause/solution）里，两次调用可能给出不同措辞。
 # 但关键在：meta 只有在用户确认后才归档（error_archive 流程），且归档时 error_type 归并键走正则优先（code_analysis.py:107、code_analysis.py:118），不依赖 LLM 措辞，所以同类报错仍能稳定合并
 def analyze(code: str) -> CodeAnalysisResult:
-    """非流式代码分析：检索历史 + LLM 生成 + 提取元信息。"""
-    history = _retrieve_history(code)
-    text = get_llm_client().chat(build_messages(code, history))
-    meta = extract_error_info(code)
-    return CodeAnalysisResult(
-        content=text,
-        error_type=meta["error_type"],
-        fingerprint=meta["fingerprint"],
-        root_cause=meta["root_cause"],
-        solution=meta["solution"],
-        related_errors=_to_error_cases(history),
-    )
+    """非流式代码分析：检索历史 + LLM 生成 + 提取元信息。
+
+    结果走 Redis 缓存（第 7 轮）：相同报错文本命中缓存直接返回，跳过检索 + 两次 LLM 调用；
+    LLM 超时 / 报错时降级返回兜底提示，related_errors 仍单独携带（不抛 500）。
+    """
+    cache = result_cache.get_result_cache()
+    key = result_cache.build_key("code_analysis", {"code": code})
+
+    def compute() -> CodeAnalysisResult:
+        history = _retrieve_history(code)
+        text = fallback.call_llm("code_analysis", build_messages(code, history))
+        meta = extract_error_info(code)
+        return CodeAnalysisResult(
+            content=text,
+            error_type=meta["error_type"],
+            fingerprint=meta["fingerprint"],
+            root_cause=meta["root_cause"],
+            solution=meta["solution"],
+            related_errors=_to_error_cases(history),
+        )
+
+    return result_cache.cached_or_compute(cache, key, compute, lambda d: CodeAnalysisResult(**d))
 
 
 def stream_analyze(code: str) -> tuple[list[dict], dict, Iterator[str]]:
     """流式代码分析：返回 ``(related_errors, meta, token 迭代器)``。
 
     检索与元信息提取同步完成（related_errors / meta 立即可得），
-    LLM 分析由 token 迭代器逐段产出，供上层 SSE 依次推送。
+    LLM 分析由 token 迭代器逐段产出，供上层 SSE 依次推送。token 迭代器套流式降级。
     """
     history = _retrieve_history(code)
     meta = extract_error_info(code)
-    tokens = get_llm_client().stream_chat(build_messages(code, history))
+    tokens = fallback.stream_with_fallback(
+        "code_analysis", get_llm_client().stream_chat(build_messages(code, history))
+    )
     return _to_error_cases(history), meta, tokens
