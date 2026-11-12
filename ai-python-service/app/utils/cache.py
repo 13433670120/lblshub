@@ -37,28 +37,30 @@ logger = logging.getLogger(__name__)
 def build_key(chat_type: str, params: dict[str, Any]) -> str:
     """构造缓存 key：chat_type + 请求参数 + 配置指纹，md5 摘要后带前缀返回。
 
-    配置指纹折叠了「会影响输出」的配置项（模型 / 温度 / max_tokens / Prompt 模板 /
-    检索 TopN / 重排与 BM25 开关 / 复盘条数 / 报错库开关与条数）。这些值随 config.yaml
-    热加载变化时，key 自动变化，从而避免返回旧配置（含旧 Prompt）下生成、或检索参数
-    错配的过期结果（满足「按问题 + 检索参数区分」要求）。
+    配置指纹折叠「会影响输出」的配置：llm 的 model/temperature/max_tokens、Prompt 模板、
+    检索参数（retrieval）、报错库参数（error_log）。retrieval / error_log / prompts 整体
+    model_dump 入指纹（无敏感字段，永不再漏字段），llm 只手写影响输出的三项（不整块，
+    避免 api_key 进入签名）。这些值随 config.yaml 热加载变化时 key 自动变化，从而避免
+    返回旧配置（含旧 Prompt / 旧检索参数）下生成、或检索参数错配的过期结果。
     """
     cfg = get_settings()
     signature = {
         "chat_type": chat_type,
         "params": params,
         "config": {
-            "model": cfg.llm.model,
-            "temperature": cfg.llm.temperature,
-            "max_tokens": cfg.llm.max_tokens,
+            # llm 只手写影响输出的三项；不整块 model_dump()，避免 api_key 进入指纹签名
+            "llm": {
+                "model": cfg.llm.model,
+                "temperature": cfg.llm.temperature,
+                "max_tokens": cfg.llm.max_tokens,
+            },
             # Prompt 模板整体入指纹：热改任何 prompt 后旧缓存自然失效，不与第 6 轮热加载冲突
             "prompts": cfg.prompts.model_dump(),
-            "top_k": cfg.retrieval.top_k,
-            "rerank_top_n": cfg.retrieval.rerank_top_n,
-            "enable_rerank": cfg.retrieval.enable_rerank,
-            "enable_bm25": cfg.retrieval.enable_bm25,
-            "summary_top_k": cfg.retrieval.summary_top_k,
-            "error_history": cfg.error_log.enable_history,
-            "error_top_k": cfg.error_log.top_k,
+            # 检索 / 报错库参数整块入指纹（均无敏感字段）：改 recall_top_n / chunk_size /
+            # bm25_weight / vector_weight / rrf_k / enable_vector / summary_query 等任一
+            # 影响检索输出的参数，key 都会变，避免「调参却命中旧配置结果」
+            "retrieval": cfg.retrieval.model_dump(),
+            "error_log": cfg.error_log.model_dump(),
         },
     }
     # sort_keys 保证 dict 键顺序不影响 key；default=str 兜底非 JSON 原生类型（如 None/枚举）
@@ -165,7 +167,10 @@ def cached_or_compute(
     if cache is not None:
         cached = cache.get(key)
         if cached is not None:
-            return from_dict(cached)
+            try:
+                return from_dict(cached)
+            except Exception as exc:  # noqa: BLE001 - 缓存结构不匹配（如升级后数据类字段变了）视为未命中，落到 compute 重算
+                logger.warning("缓存反序列化失败，视为未命中 key=%s：%s", key, exc)
     fallback.reset_degraded()
     result = compute()
     if cache is not None and not fallback.is_degraded():
@@ -182,9 +187,12 @@ def cached_str(cache: ResultCache | None, key: str, compute: Callable[[], str]) 
     if cache is not None:
         cached = cache.get(key)
         if cached is not None:
-            text = cached.get("content")
-            if text:
-                return text
+            try:
+                text = cached.get("content")
+                if text:
+                    return text
+            except Exception as exc:  # noqa: BLE001 - 缓存结构不匹配视为未命中，落到 compute 重算
+                logger.warning("缓存反序列化失败，视为未命中 key=%s：%s", key, exc)
     fallback.reset_degraded()
     text = compute()
     if cache is not None and not fallback.is_degraded():

@@ -19,8 +19,8 @@ LLM 超时 / 报错时自动降级返回可用结果，保证接口不抛 500（
 from __future__ import annotations
 
 import logging
-import threading
 from collections.abc import Iterator
+from contextvars import ContextVar
 
 from app.config import get_settings
 from app.core.llm import get_llm_client
@@ -28,26 +28,28 @@ from app.utils import tracing
 
 logger = logging.getLogger(__name__)
 
-# 线程本地的「本次 compute 是否发生过降级」标记。
+# 「本次 compute 是否发生过降级」标记，用 ContextVar（而非全局 / threading.local）。
 # 用途：缓存层（app.utils.cache）据此跳过对降级结果的缓存——降级结果（兜底提示）不应被缓存，
 # 否则 LLM 恢复后，TTL 内仍会返回旧的兜底内容。
-# 用 threading.local 而非全局 bool：FastAPI 同步端点跑在线程池里，线程本地天然按请求隔离。
-_state = threading.local()
+# 为什么用 ContextVar：它在「同步线程池」（每个线程独立 context）与「async 协程」
+# （每个 task 独立 context）下都按请求隔离；threading.local 只在多线程下隔离，
+# 未来若端点改成 async def（单线程事件循环），threading.local 会跨协程串标记。
+_degraded_var: ContextVar[bool] = ContextVar("fallback_degraded", default=False)
 
 
 def reset_degraded() -> None:
     """在每次 compute 开始前调用，清空降级标记（新一次结果生成从「未降级」状态起步）。"""
-    _state.degraded = False
+    _degraded_var.set(False)
 
 
 def mark_degraded() -> None:
     """LLM 调用失败时置位；同一次 compute 内任一 LLM 调用失败都会使标记保持为 True（粘性）。"""
-    _state.degraded = True
+    _degraded_var.set(True)
 
 
 def is_degraded() -> bool:
     """返回当前 compute 是否发生过降级（供缓存层判断是否跳过写缓存）。"""
-    return getattr(_state, "degraded", False)
+    return _degraded_var.get()
 
 
 def _note(chat_type: str) -> str:

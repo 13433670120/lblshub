@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import sys
+import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -133,6 +135,65 @@ def test_fallback_trace_stage() -> None:
     print("[fallback] 降级阶段写入 trace 可观测 OK")
 
 
+def test_build_key_config_sensitive() -> None:
+    """缺口2 修复验证：配置指纹整块化——改 retrieval 参数（bm25_weight）后 key 应变化。"""
+    import app.config as config
+
+    from app.utils import cache as cache_mod
+
+    original_path = config.CONFIG_YAML_PATH
+    tmp_dir = Path(tempfile.mkdtemp(prefix="round7fix_cfg_"))
+    tmp_yaml = tmp_dir / "config.yaml"
+
+    def _write(bm25_weight: float) -> None:
+        tmp_yaml.write_text(f"retrieval:\n  bm25_weight: {bm25_weight}\n", encoding="utf-8")
+
+    try:
+        config.CONFIG_YAML_PATH = tmp_yaml
+        config._cache.clear()
+
+        _write(0.15)
+        k1 = cache_mod.build_key("knowledge_qa", {"query": "Q"})
+        time.sleep(0.02)  # 保证 mtime 变化
+        _write(0.5)
+        k2 = cache_mod.build_key("knowledge_qa", {"query": "Q"})
+        assert k1 != k2, "改了 retrieval.bm25_weight，缓存 key 应变化（证明整块入指纹生效）"
+        print("[cache] 配置指纹整块化：改 bm25_weight 后 key 变化 OK")
+    finally:
+        config.CONFIG_YAML_PATH = original_path
+        config._cache.clear()
+
+
+def test_deserialize_tolerant() -> None:
+    """缺口1 修复验证：from_dict 反序列化失败应视为未命中、落到 compute 重算，而非抛异常。"""
+    from dataclasses import dataclass
+
+    from app.utils import cache as cache_mod
+
+    @dataclass
+    class _Result:
+        answer: str
+
+    class BadCache:
+        """模拟返回旧结构（与当前数据类不匹配）的缓存。"""
+
+        def get(self, key):
+            return {"unexpected": "structure"}
+
+        def set(self, key, value):
+            pass
+
+    def compute() -> _Result:
+        return _Result(answer="重算结果")
+
+    def from_dict(d: dict):
+        raise TypeError("missing required field")  # 模拟 XxxResult(**d) 结构不匹配
+
+    result = cache_mod.cached_or_compute(BadCache(), "k", compute, from_dict)
+    assert result.answer == "重算结果", "from_dict 失败应落到 compute 重算，而不是抛 500"
+    print("[cache] from_dict 反序列化失败视为未命中、落到 compute 重算 OK")
+
+
 def test_cache_integration() -> None:
     if not _redis_available():
         print("[cache] Redis 不可用，跳过缓存集成测试（需本地 Memurai / Docker Redis 6379）")
@@ -230,8 +291,10 @@ def test_endpoint_no_500() -> None:
 
 if __name__ == "__main__":
     test_build_key()
+    test_build_key_config_sensitive()
     test_fallback()
     test_fallback_trace_stage()
+    test_deserialize_tolerant()
     test_cache_integration()
     test_endpoint_no_500()
     print("\n[全部通过] 第 7 轮验证完成")
