@@ -10,7 +10,8 @@
 - 元数据字段约定（供第 3 轮检索 / 第 4 轮知识库入库统一使用）：
 
     + tag         标签（字符串，单标签；多标签用 $in，见 build_metadata_filter）
-    + log_type    分类 / 类型（对应 dev_log.type：学习 / 开发 / 问题）
+    + log_type    分类 / 类型（对应 dev_log.type：学习 / 开发 / 问题，日志库使用）
+    + category    文档分类（知识文档库 knowledge_doc 使用）
     + timestamp   时间戳（epoch 秒，int，用于时间范围过滤 $gte / $lte）
 
 用法：
@@ -37,18 +38,21 @@ logger = logging.getLogger(__name__)
 FIELD_TAG = "tag"
 FIELD_TYPE = "log_type"
 FIELD_TIMESTAMP = "timestamp"
+FIELD_CATEGORY = "category"
 
 
 def build_metadata_filter(
     tags: list[str] | None = None,
     log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> dict | None:
-    """构造 ChromaDB ``where`` 过滤条件（tag / 分类 / 时间范围）。
+    """构造 ChromaDB ``where`` 过滤条件（tag / 分类 / 文档分类 / 时间范围）。
 
     - tags: 多个标签之间为「或」关系（$in）；None 表示不过滤标签。
-    - log_type: 精确匹配单个分类。
+    - log_type: 精确匹配单个日志分类（学习/开发/问题）。
+    - category: 精确匹配单个文档分类（文档库 knowledge_doc 使用）。
     - start_time / end_time: epoch 秒，闭区间 [$gte, $lte]，与 timestamp 字段比较。
 
     全部为 None 时返回 None（不过滤）。返回的 dict 可直接传给 VectorStore.query 的 where。
@@ -60,6 +64,8 @@ def build_metadata_filter(
         clauses.append({FIELD_TAG: tags[0]} if len(tags) == 1 else {FIELD_TAG: {"$in": list(tags)}})
     if log_type:
         clauses.append({FIELD_TYPE: log_type})
+    if category:
+        clauses.append({FIELD_CATEGORY: category})
 
     # 时间范围：$gte / $lte 各为独立的单操作符表达式（ChromaDB 要求每个表达式只能有一个操作符，
     # 不能用 {"timestamp": {"$gte": a, "$lte": b}}，否则报 "exactly one operator"）。
@@ -253,3 +259,12 @@ class VectorStore:
 def get_vector_store() -> VectorStore:
     """返回全局唯一 VectorStore（惰性初始化客户端与 collection）。"""
     return VectorStore()
+
+
+@lru_cache
+def get_doc_vector_store() -> VectorStore:
+    """返回文档库 VectorStore（knowledge_doc collection，惰性初始化）。
+
+    知识库问答（knowledge_qa）检索上传的知识文档，与日志库 dev_log_knowledge 隔离。
+    """
+    return VectorStore(collection_name=get_settings().chroma.doc_collection_name)

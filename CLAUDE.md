@@ -120,7 +120,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 | ai_chat_record | AI 对话记录表（含 traceId + 可观测字段） |
 | knowledge_file | 知识库文档表（含解析状态、分块数、元数据过滤字段） |
 
-> 向量库 ChromaDB（collections）归 ai-python-service 管理，不进业务库；知识库与报错库分别为 `dev_log_knowledge` / `code_error_log` 两个 collection。
+> 向量库 ChromaDB（collections）归 ai-python-service 管理，不进业务库；共三个 collection：日志库 `dev_log_knowledge`（复盘总结检索源）、知识文档库 `knowledge_doc`（知识库问答检索源）、报错库 `code_error_log`（代码分析检索源）。
 > RAGAS 评测集为 ai-python-service 侧 Git 管理的离线文件，不进业务库。
 
 ## 开发约束（必须遵守）

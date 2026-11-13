@@ -73,8 +73,7 @@ def _finish_stream() -> Iterator[dict]:
 def knowledge_qa_endpoint(req: KnowledgeQARequest) -> Result[KnowledgeQAResponse]:
     result = knowledge_qa.answer(
         req.query,
-        tags=req.tags,
-        log_type=req.log_type,
+        category=req.category,
         start_time=req.start_time,
         end_time=req.end_time,
     )
@@ -87,8 +86,7 @@ def knowledge_qa_stream(req: KnowledgeQARequest) -> EventSourceResponse:
         try:
             citations, tokens = knowledge_qa.stream_answer(
                 req.query,
-                tags=req.tags,
-                log_type=req.log_type,
+                category=req.category,
                 start_time=req.start_time,
                 end_time=req.end_time,
             )
@@ -262,6 +260,7 @@ def _chat_state(req: ChatRequest) -> dict:
         focus=req.focus,
         tags=req.tags,
         log_type=req.log_type,
+        category=req.category,
         start_time=req.start_time,
         end_time=req.end_time,
     )

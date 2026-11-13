@@ -41,10 +41,12 @@ from app.retrieval.bm25 import BM25Index
 from app.retrieval.fusion import rrf_fuse
 from app.retrieval.reranker import get_reranker_client
 from app.retrieval.vector_store import (
+    FIELD_CATEGORY,
     FIELD_TAG,
     FIELD_TIMESTAMP,
     FIELD_TYPE,
     build_metadata_filter,
+    get_doc_vector_store,
     get_vector_store,
 )
 from app.utils import tracing
@@ -55,6 +57,7 @@ logger = logging.getLogger(__name__)
 def build_metadata_predicate(
     tags: list[str] | None = None,
     log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ):
@@ -66,6 +69,8 @@ def build_metadata_predicate(
         if tags and meta.get(FIELD_TAG) not in tags:
             return False
         if log_type and meta.get(FIELD_TYPE) != log_type:
+            return False
+        if category and meta.get(FIELD_CATEGORY) != category:
             return False
         ts = meta.get(FIELD_TIMESTAMP)
         if start_time is not None and (ts is None or ts < start_time):
@@ -97,6 +102,7 @@ class HybridRetriever:
         *,
         tags: list[str] | None = None,
         log_type: str | None = None,
+        category: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
         top_k: int | None = None,
@@ -110,7 +116,7 @@ class HybridRetriever:
 
         参数：
             query: 查询文本
-            tags / log_type / start_time / end_time: 元数据过滤（tag / 分类 / 时间范围）
+            tags / log_type / category / start_time / end_time: 元数据过滤（tag / 分类 / 文档分类 / 时间范围）
             top_k: 最终返回条数；None 表示走 config.yaml 的 retrieval.top_k
             enable_vector / enable_bm25 / enable_rerank: 各环节开关；
                 None 表示走 config.yaml 配置，传 True/False 可覆盖（供评估逐项对比）
@@ -123,6 +129,7 @@ class HybridRetriever:
             query,
             tags=tags,
             log_type=log_type,
+            category=category,
             start_time=start_time,
             end_time=end_time,
             top_k=top_k,
@@ -140,6 +147,7 @@ class HybridRetriever:
         *,
         tags: list[str] | None = None,
         log_type: str | None = None,
+        category: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
         top_k: int | None = None,
@@ -154,6 +162,7 @@ class HybridRetriever:
             query,
             tags=tags,
             log_type=log_type,
+            category=category,
             start_time=start_time,
             end_time=end_time,
             top_k=top_k,
@@ -190,6 +199,7 @@ class HybridRetriever:
         *,
         tags: list[str] | None,
         log_type: str | None,
+        category: str | None,
         start_time: int | None,
         end_time: int | None,
         top_k: int | None,
@@ -209,10 +219,12 @@ class HybridRetriever:
 
         # ChromaDB 的 where 过滤（向量路）+ 内存谓词（BM25 路），语义一致
         where = build_metadata_filter(
-            tags=tags, log_type=log_type, start_time=start_time, end_time=end_time,
+            tags=tags, log_type=log_type, category=category,
+            start_time=start_time, end_time=end_time,
         )
         predicate = build_metadata_predicate(
-            tags=tags, log_type=log_type, start_time=start_time, end_time=end_time,
+            tags=tags, log_type=log_type, category=category,
+            start_time=start_time, end_time=end_time,
         )
 
         ranked_lists: list[list[dict]] = []
@@ -295,5 +307,14 @@ class HybridRetriever:
 
 @lru_cache
 def get_retriever() -> HybridRetriever:
-    """返回全局唯一 HybridRetriever（BM25 索引懒加载）。"""
+    """返回全局唯一 HybridRetriever（日志库 dev_log_knowledge，BM25 索引懒加载）。"""
     return HybridRetriever()
+
+
+@lru_cache
+def get_doc_retriever() -> HybridRetriever:
+    """返回文档库 HybridRetriever（knowledge_doc collection，BM25 索引懒加载）。
+
+    供知识库问答（knowledge_qa）检索上传的知识文档，与日志库隔离。
+    """
+    return HybridRetriever(vector_store=get_doc_vector_store())

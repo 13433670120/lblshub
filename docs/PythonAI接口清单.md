@@ -49,19 +49,20 @@
 
 `POST /api/ai/knowledge-qa`
 
+检索对象为文档库 `knowledge_doc`（上传的知识文档），按 `category` + 时间范围过滤（阶段四第 2 轮起，检索源从日志库切到文档库）。
+
 **请求**
 
 ```json
 {
-  "query": "Java Stream 流式编程怎么用",
-  "tags": ["java"],
-  "log_type": "学习",
+  "query": "SpringBoot 多数据源怎么配置",
+  "category": "后端",
   "start_time": 1750000000,
   "end_time": 1760000000
 }
 ```
 
-（`tags` / `log_type` / `start_time` / `end_time` 均可选，用于元数据过滤）
+（`category` / `start_time` / `end_time` 均可选，用于元数据过滤）
 
 **响应**
 
@@ -70,14 +71,14 @@
   "code": 200,
   "message": "操作成功",
   "data": {
-    "answer": "根据你的知识库，Java Stream 用于对集合做链式处理…… [1]",
+    "answer": "根据你的知识库，多数据源配置需要…… [1]",
     "citations": [
       {
-        "id": "log-java-stream-chunk0",
-        "content": "今天学习了 Java 8 的 Stream 流式编程……",
+        "id": "file-5-chunk0",
+        "content": "多数据源配置：分别声明 DataSource、SqlSessionFactory……",
         "score": 0.92,
         "source": "vector+bm25",
-        "metadata": { "tag": "java", "log_type": "学习", "timestamp": 1750000000 }
+        "metadata": { "category": "后端", "timestamp": 1750000000 }
       }
     ]
   }
@@ -257,11 +258,12 @@
 ```json
 {
   "chat_type": "knowledge_qa",
-  "query": "Java Stream 流式编程怎么用",
+  "query": "SpringBoot 多数据源怎么配置",
   "period": "week",
   "focus": null,
   "tags": ["java"],
   "log_type": null,
+  "category": "后端",
   "start_time": null,
   "end_time": null
 }
@@ -269,7 +271,7 @@
 
 - `chat_type`：`knowledge_qa` / `summary` / `log_generate` / `code_analysis` / `api_doc`，或 `null`（走意图分类）
 - `query`：统一主输入（问答问题 / 工作描述 / 报错文本 / 接口代码）；`summary` 可留空（走 `focus` / 默认查询词）
-- 其余字段（`period` / `focus` / `tags` / `log_type` / `start_time` / `end_time`）为某几条链路专用，其余链路忽略
+- 其余字段（`period` / `focus` / `tags` / `log_type` / `category` / `start_time` / `end_time`）为某几条链路专用，其余链路忽略
 
 **响应**（统一归一化结构 `data`）
 
@@ -354,7 +356,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 > 本组接口为阶段四联调前置：阶段三只交付 5 条功能链路，未提供入库接口；阶段四实现日志 / 文档入库前需先落地本组接口。
 
-### 8.1 日志入库
+### 8.1 日志入库（写日志库 `dev_log_knowledge`）
 
 `POST /api/ai/knowledge/ingest-log`
 
@@ -380,10 +382,10 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 { "code": 200, "message": "操作成功", "data": { "chunk_count": 5 } }
 ```
 
-- 幂等：按 `source_type=log & source_id=logId` 先删旧块再写，编辑日志重复入库不产生脏数据
+- 幂等：按 `source_id=logId` 先删旧块再写，编辑日志重复入库不产生脏数据
 - 入库 / 删除后内部调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
 
-### 8.2 文档解析入库
+### 8.2 文档解析入库（写文档库 `knowledge_doc`）
 
 `POST /api/ai/knowledge/ingest-file`
 
@@ -398,8 +400,8 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 }
 ```
 
-- 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写 ChromaDB → `refresh_bm25()`
-- 幂等：按 `source_type=file & source_id=docId` 先删旧块再写
+- 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库 `knowledge_doc` → `refresh_bm25()`
+- 幂等：按 `source_id=docId` 先删旧块再写
 
 **响应**
 
@@ -413,8 +415,8 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 `DELETE /api/ai/knowledge/{source_type}/{source_id}`
 
-- `source_type`：`log`（日志）/ `file`（文档）；`source_id`：对应业务主键
-- 按 `where={source_type, source_id}` 删除对应分块 → `refresh_bm25()`；无匹配块时静默成功（幂等）
+- `source_type`：`log`（日志）/ `file`（文档），映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）；`source_id`：对应业务主键
+- 按 `where={source_id}` 删除对应分块 → `refresh_bm25()`；无匹配块时静默成功（幂等）
 
 **响应**
 
@@ -424,5 +426,10 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 ### 8.4 metadata 约定
 
-入库分块统一带 `source_type`（log/file）、`source_id`（业务主键）、`timestamp`；日志额外带 `tag` / `log_type`，文档额外带 `category`。检索过滤在原有 `tags` / `log_type` / 时间范围基础上新增 `category` 支持（文档按分类过滤）。
+日志与文档分别写入两个 collection，metadata 各归各：
+
+- 日志库 `dev_log_knowledge`：`source_id`（logId）、`tag`（标签）、`log_type`（学习/开发/问题）、`timestamp`
+- 文档库 `knowledge_doc`：`source_id`（docId）、`category`（分类）、`timestamp`
+
+检索侧：`summary`（复盘）检索日志库（`tags` / `log_type` / 时间过滤）；`knowledge_qa`（知识库问答）检索文档库（新增 `category` 过滤）。
 

@@ -46,6 +46,7 @@ class GraphState(TypedDict, total=False):
     focus: str | None
     tags: list[str] | None
     log_type: str | None
+    category: str | None
     start_time: int | None
     end_time: int | None
     # 输出
@@ -93,8 +94,7 @@ def _classify(state: GraphState) -> dict:
 def _knowledge_qa_node(state: GraphState) -> dict:
     result = knowledge_qa.answer(
         state["query"],
-        tags=state.get("tags"),
-        log_type=state.get("log_type"),
+        category=state.get("category"),
         start_time=state.get("start_time"),
         end_time=state.get("end_time"),
     )
@@ -200,6 +200,7 @@ def build_state(
     focus: str | None = None,
     tags: list[str] | None = None,
     log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> dict:
@@ -212,6 +213,7 @@ def build_state(
         "focus": focus,
         "tags": tags,
         "log_type": log_type,
+        "category": category,
         "start_time": start_time,
         "end_time": end_time,
     }
@@ -245,8 +247,7 @@ def _dispatch_stream(chat_type: str, state: dict) -> StreamOutcome:
     if chat_type == "knowledge_qa":
         citations, tokens = knowledge_qa.stream_answer(
             query,
-            tags=state.get("tags"),
-            log_type=state.get("log_type"),
+            category=state.get("category"),
             start_time=state.get("start_time"),
             end_time=state.get("end_time"),
         )

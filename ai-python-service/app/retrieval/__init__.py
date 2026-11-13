@@ -24,18 +24,22 @@ __all__ = [
     "rrf_fuse",
     "get_reranker_client",
     "get_vector_store",
+    "get_doc_vector_store",
     "build_metadata_filter",
     "HybridRetriever",
     "get_retriever",
+    "get_doc_retriever",
 ]
 
 # 重依赖模块的 (module, attr) 映射：首次通过 `from app.retrieval import X` 访问时才真正加载
 _HEAVY_IMPORTS = {
     "get_reranker_client": ("app.retrieval.reranker", "get_reranker_client"),
     "get_vector_store": ("app.retrieval.vector_store", "get_vector_store"),
+    "get_doc_vector_store": ("app.retrieval.vector_store", "get_doc_vector_store"),
     "build_metadata_filter": ("app.retrieval.vector_store", "build_metadata_filter"),
     "HybridRetriever": ("app.retrieval.retriever", "HybridRetriever"),
     "get_retriever": ("app.retrieval.retriever", "get_retriever"),
+    "get_doc_retriever": ("app.retrieval.retriever", "get_doc_retriever"),
 }
 
 

@@ -42,7 +42,8 @@ class ChromaSettings(BaseModel):
     """ChromaDB 向量库参数。"""
 
     persist_dir: str = "./chroma_db"
-    collection_name: str = "dev_log_knowledge"
+    collection_name: str = "dev_log_knowledge"       # 日志库（复盘总结检索源）
+    doc_collection_name: str = "knowledge_doc"        # 知识文档库（知识库问答检索源）
 
 
 class RetrievalSettings(BaseModel):

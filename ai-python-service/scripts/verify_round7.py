@@ -221,7 +221,7 @@ def test_cache_integration() -> None:
 
     ok = OkLLM()
     q1 = f"缓存命中测试-{uuid4().hex[:8]}"
-    key1 = knowledge_qa._key(q1, None, None, None, None)
+    key1 = knowledge_qa._key(q1, None, None, None)
     with patch.object(fmod, "get_llm_client", return_value=ok), patch.object(
         knowledge_qa, "retrieve_docs", return_value=docs
     ):
@@ -246,7 +246,7 @@ def test_cache_integration() -> None:
 
     flaky = FlakyLLM()
     q2 = f"降级不缓存测试-{uuid4().hex[:8]}"
-    key2 = knowledge_qa._key(q2, None, None, None, None)
+    key2 = knowledge_qa._key(q2, None, None, None)
     with patch.object(fmod, "get_llm_client", return_value=flaky), patch.object(
         knowledge_qa, "retrieve_docs", return_value=docs
     ):

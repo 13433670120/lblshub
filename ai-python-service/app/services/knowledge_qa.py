@@ -28,22 +28,20 @@ class KnowledgeQAResult:
 def retrieve_docs(
     query: str,
     *,
-    tags: list[str] | None = None,
-    log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> list[dict]:
-    """检索相关文档（复用第 3 轮混合检索链路）。
+    """检索相关文档（复用第 3 轮混合检索链路，检索对象为文档库 knowledge_doc）。
 
     检索依赖（torch / chromadb / 模型）较重，这里延迟导入，
     让 services 模块与 app 启动不拉起重依赖，首次真正检索时才加载。
     """
-    from app.retrieval.retriever import get_retriever
+    from app.retrieval.retriever import get_doc_retriever
 
-    return get_retriever().retrieve(
+    return get_doc_retriever().retrieve(
         query,
-        tags=tags,
-        log_type=log_type,
+        category=category,
         start_time=start_time,
         end_time=end_time,
     )
@@ -61,12 +59,11 @@ def build_messages(query: str, docs: list[dict]) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _key(query: str, tags: list[str] | None, log_type: str | None, start_time: int | None, end_time: int | None) -> str:
-    """构造缓存 key：问题 + 检索过滤（tags 排序保证顺序无关）+ 配置指纹（见 cache.build_key）。"""
+def _key(query: str, category: str | None, start_time: int | None, end_time: int | None) -> str:
+    """构造缓存 key：问题 + 检索过滤（category）+ 配置指纹（见 cache.build_key）。"""
     return result_cache.build_key("knowledge_qa", {
         "query": query,
-        "tags": sorted(tags) if tags else [],
-        "log_type": log_type,
+        "category": category,
         "start_time": start_time,
         "end_time": end_time,
     })
@@ -75,8 +72,7 @@ def _key(query: str, tags: list[str] | None, log_type: str | None, start_time: i
 def answer(
     query: str,
     *,
-    tags: list[str] | None = None,
-    log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> KnowledgeQAResult:
@@ -86,10 +82,10 @@ def answer(
     LLM 超时 / 报错时降级返回检索结果（不抛 500）。
     """
     cache = result_cache.get_result_cache()
-    key = _key(query, tags, log_type, start_time, end_time)
+    key = _key(query, category, start_time, end_time)
 
     def compute() -> KnowledgeQAResult:
-        docs = retrieve_docs(query, tags=tags, log_type=log_type, start_time=start_time, end_time=end_time)
+        docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time)
         text = fallback.call_llm("knowledge_qa", build_messages(query, docs), retrieval_docs=docs)
         return KnowledgeQAResult(answer=text, citations=to_citations(docs))
 
@@ -99,8 +95,7 @@ def answer(
 def stream_answer(
     query: str,
     *,
-    tags: list[str] | None = None,
-    log_type: str | None = None,
+    category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
 ) -> tuple[list[dict], object]:
@@ -110,7 +105,7 @@ def stream_answer(
     供上层 SSE 依次推送 citations 事件与 delta 事件。token 迭代器套了流式降级：
     流中断时补一条提示，而非让 SSE 抛 error。
     """
-    docs = retrieve_docs(query, tags=tags, log_type=log_type, start_time=start_time, end_time=end_time)
+    docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time)
     citations = to_citations(docs)
     tokens = fallback.stream_with_fallback(
         "knowledge_qa", get_llm_client().stream_chat(build_messages(query, docs))

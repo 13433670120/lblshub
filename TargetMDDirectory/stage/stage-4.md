@@ -77,39 +77,41 @@ WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析�
 4. 处理待办清单 #4：解析时物理文件不存在 → 回写 `status=FAILED` + `errMsg`，不让解析链路抛异常崩掉
 5. 处理待办清单 #6：入库 / 删除后调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
 
-### 入库设计（数据源 + metadata 约定）
+### 入库设计（两个 collection + metadata 约定）
 
-向量库 `dev_log_knowledge` 统一存两类数据，用 `source_type` 区分；检索侧按 `tag` / `log_type` / `category` / `timestamp` 过滤：
+日志与文档拆成两个独立 collection，metadata 各归各、互不混：
 
-| 数据源 | 触发时机 | 分块 id 前缀 | metadata 字段 |
-|--------|---------|-------------|--------------|
-| 开发日志 `dev_log` | 日志新增 / 编辑 / 删除时同步入库 / 删除 | `log-{logId}-chunk{j}` | `source_type=log`、`source_id=logId`、`tag=日志标签`、`log_type=type`（学习/开发/问题）、`timestamp=create_time` |
-| 上传文档 `knowledge_file` | 文件上传后异步解析入库 | `file-{docId}-chunk{j}` | `source_type=file`、`source_id=docId`、`category=分类`、`timestamp=上传时间` |
+| collection | 存什么 | 检索方 | 分块 id 前缀 | metadata 字段 |
+|-----------|--------|--------|-------------|--------------|
+| `dev_log_knowledge`（日志库，已有） | 开发日志 `dev_log` | summary（复盘总结） | `log-{logId}-chunk{j}` | `source_id=logId`、`tag=日志标签`、`log_type=type`（学习/开发/问题）、`timestamp=create_time` |
+| `knowledge_doc`（文档库，本轮新增） | 上传文档 `knowledge_file` | knowledge_qa（知识库问答） | `file-{docId}-chunk{j}` | `source_id=docId`、`category=分类`、`timestamp=上传时间` |
 
-- 两类都写 `source_type` / `source_id` / `timestamp`，删除时按 `source_type + source_id` 精确清理，与业务逻辑删除一一对应。
+- 两类都写 `source_id` / `timestamp`，删除时按 `source_id` 精确清理，与业务逻辑删除一一对应（`source_type` 仅在删除接口路径上区分归属 collection，不再作为 metadata 字段）。
 - 日志标签：`tag` 存单个标签字符串（检索 `tags` 过滤用 `$in` 匹配单值 `tag`，语义不变）；多标签日志按标签冗余入库（每个标签一份 chunk），保证按任意标签过滤都能命中；无标签时 `tag` 置空。此时分块总数 = 分块数 × 标签数，`chunk_count` 按实际写入数回写。
-- 文档无 `tag` / `log_type`，用 `category` 过滤；需给检索链路新增 `category` 过滤支持（见下）。
+- 文档无 `tag` / `log_type`，检索走 `category` 过滤；日志库无 category。
+- 检索侧改动：`knowledge_qa` 从日志库切到文档库（新增文档库 VectorStore / retriever 单例，复用 `VectorStore(collection_name=...)` 与 `HybridRetriever(vector_store=...)` 的注入能力）；`summary` 保持检索日志库不变。
 
 ### Python 侧新增接口（本轮前置，需先落地）
 
-1. 日志入库 `POST /api/ai/knowledge/ingest-log`
+1. 日志入库 `POST /api/ai/knowledge/ingest-log`（写日志库 `dev_log_knowledge`）
    - 请求：`{ "log_id": 1, "title": "...", "content": "...", "log_type": "学习", "tags": ["java"], "timestamp": 1750000000 }`（`timestamp` 为 epoch 秒，Java 侧把 `create_time` 转换后传入）
-   - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写 ChromaDB（metadata 如上）→ `retriever.refresh_bm25()`
-   - 幂等：先按 `source_type=log & source_id=logId` 删除旧块再写，编辑日志重复入库不产生脏数据
+   - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写日志库（metadata 如上）→ `retriever.refresh_bm25()`
+   - 幂等：先按 `source_id=logId` 删除旧块再写，编辑日志重复入库不产生脏数据
    - 响应：`{ "chunk_count": 5 }`
 
-2. 文档解析入库 `POST /api/ai/knowledge/ingest-file`
+2. 文档解析入库 `POST /api/ai/knowledge/ingest-file`（写文档库 `knowledge_doc`）
    - 请求：`{ "doc_id": 5, "file_path": "2026/09/28/xxx.pdf", "file_type": "pdf", "category": "后端" }`
-   - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写 ChromaDB（metadata 如上）→ `retriever.refresh_bm25()`
+   - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库（metadata 如上）→ `retriever.refresh_bm25()`
    - 幂等：先删旧块再写
    - 文件不存在 / 解析失败：返回错误信息（不抛 500），Java 据此回写 `FAILED + errMsg`
    - 响应：`{ "chunk_count": 12 }`
    - 依赖：pdf/docx 解析库（pypdf / python-docx 等）写入 requirements.txt（遵守 CLAUDE.md 第 7 条）
 
 3. 删除 `DELETE /api/ai/knowledge/{source_type}/{source_id}`
-   - 按 `where={source_type, source_id}` 删除对应块 → `retriever.refresh_bm25()`；无匹配块时静默成功（幂等）
+   - `source_type` ∈ {`log`, `file`}：映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）
+   - 按 `where={source_id}` 删除对应块 → `retriever.refresh_bm25()`；无匹配块时静默成功（幂等）
 
-4. 检索过滤扩展：`build_metadata_filter` / `build_metadata_predicate` / `retriever.retrieve` / `knowledge_qa` / `summary` 新增 `category` 过滤（新增 `FIELD_CATEGORY` 常量），让知识库文档可按分类检索
+4. 检索过滤扩展：文档库检索新增 `category` 过滤（`build_metadata_filter` / `build_metadata_predicate` / `retriever.retrieve` 新增 `FIELD_CATEGORY` 常量），`knowledge_qa` 的 `retrieve_docs` 透传 `category`；`summary` 保持按 `tag` / `log_type` / 时间过滤日志库不变
 
 ### Java 侧触发与状态回写
 
@@ -130,7 +132,7 @@ WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析�
 - 上传文件 → 异步解析 → 状态从 PENDING 经 PARSING 变 DONE（或 FAILED），chunkCount 正确
 - 新增日志 → 向量库出现 `log-{logId}-chunk*` 分块；编辑日志 → 旧块替换；删除日志 → 对应分块删除
 - 文件缺失场景回写 FAILED + errMsg，服务不崩
-- 入库后调 `/api/ai/knowledge-qa`、`/api/ai/summary` 能检索到日志与文档（标签 / 分类过滤生效）
+- 入库后调 `/api/ai/knowledge-qa` 能检索到文档（category 过滤生效）、`/api/ai/summary` 能检索到日志（tag / log_type / 时间过滤生效）
 
 ---
 
