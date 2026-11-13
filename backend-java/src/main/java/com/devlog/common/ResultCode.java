@@ -14,7 +14,8 @@ public enum ResultCode {
     UNAUTHORIZED(401, "未登录或登录已过期"),
     FORBIDDEN(403, "无权限访问"),
     NOT_FOUND(404, "资源不存在"),
-    SERVER_ERROR(500, "服务器内部错误");
+    SERVER_ERROR(500, "服务器内部错误"),
+    AI_SERVICE_UNAVAILABLE(503, "AI 服务暂不可用，请稍后再试");
 
     private final Integer code;
     private final String message;

@@ -2,6 +2,7 @@
 
 > 阶段三第 4A 轮交付物：5 条 AI 功能链路的 REST 接口 + SSE 流式端点，供阶段四 Java WebClient 调用。
 > 阶段三第 4B 轮新增：LangGraph 意图路由统一入口 `/api/ai/chat`。
+> 阶段四第 2 轮新增：知识库入库 / 删除接口（第 8 节，供 Java 日志 / 文档入库调用）。
 > 在线文档：启动服务后访问 http://localhost:8000/docs（Swagger UI）。
 
 ## 0. 通用约定
@@ -343,4 +344,85 @@ LLM 分类为 `summary` 后走复盘链路，响应 `data.chat_type` 为 `"summa
 Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature / max_tokens / timeout）等
 全部外置到 `config.yaml`，修改后**无需重启**即时生效（按文件 mtime 自动重载）。
 敏感信息（api_key / base_url 等）仍在 `.env`，切换供应商需重启。
+
+---
+
+## 8. 知识库入库接口（阶段四第 2 轮新增）
+
+阶段四第 2 轮新增知识库入库 / 删除接口，供 Java 在日志增删改与文件上传 / 删除时调用，
+把数据写入向量库 `dev_log_knowledge`（数据源与 metadata 约定见 `TargetMDDirectory/stage/stage-4.md` 第 2 轮「入库设计」）。
+
+> 本组接口为阶段四联调前置：阶段三只交付 5 条功能链路，未提供入库接口；阶段四实现日志 / 文档入库前需先落地本组接口。
+
+### 8.1 日志入库
+
+`POST /api/ai/knowledge/ingest-log`
+
+**请求**
+
+```json
+{
+  "log_id": 1,
+  "title": "完成用户模块开发",
+  "content": "今天完成了用户注册、登录与 JWT 鉴权联调……",
+  "log_type": "学习",
+  "tags": ["java"],
+  "timestamp": 1750000000
+}
+```
+
+- `log_id`：业务库 `dev_log` 主键；`timestamp` 为 epoch 秒（Java 侧把 `create_time` 转换后传入）
+- `tags`：日志标签名列表；多标签按标签冗余入库，保证按任意标签过滤都能命中
+
+**响应**
+
+```json
+{ "code": 200, "message": "操作成功", "data": { "chunk_count": 5 } }
+```
+
+- 幂等：按 `source_type=log & source_id=logId` 先删旧块再写，编辑日志重复入库不产生脏数据
+- 入库 / 删除后内部调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
+
+### 8.2 文档解析入库
+
+`POST /api/ai/knowledge/ingest-file`
+
+**请求**
+
+```json
+{
+  "doc_id": 5,
+  "file_path": "2026/09/28/3f2c8a1b9d0e4f5a6b7c8d9e0f1a2b3c.pdf",
+  "file_type": "pdf",
+  "category": "后端"
+}
+```
+
+- 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写 ChromaDB → `refresh_bm25()`
+- 幂等：按 `source_type=file & source_id=docId` 先删旧块再写
+
+**响应**
+
+```json
+{ "code": 200, "message": "操作成功", "data": { "chunk_count": 12 } }
+```
+
+- 文件不存在 / 解析失败：返回错误码（含 `message`），Java 据此回写 `knowledge_file` 的 `FAILED + errMsg`（对应待办清单 #4）
+
+### 8.3 删除知识库分块
+
+`DELETE /api/ai/knowledge/{source_type}/{source_id}`
+
+- `source_type`：`log`（日志）/ `file`（文档）；`source_id`：对应业务主键
+- 按 `where={source_type, source_id}` 删除对应分块 → `refresh_bm25()`；无匹配块时静默成功（幂等）
+
+**响应**
+
+```json
+{ "code": 200, "message": "操作成功", "data": null }
+```
+
+### 8.4 metadata 约定
+
+入库分块统一带 `source_type`（log/file）、`source_id`（业务主键）、`timestamp`；日志额外带 `tag` / `log_type`，文档额外带 `category`。检索过滤在原有 `tags` / `log_type` / 时间范围基础上新增 `category` 支持（文档按分类过滤）。
 

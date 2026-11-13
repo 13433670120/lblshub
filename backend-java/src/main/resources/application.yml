@@ -35,3 +35,13 @@ file:
       - docx
       - md
       - txt
+
+# AI 服务（Python 微服务）调用配置（阶段四跨服务联调，非敏感，可提交）
+ai-service:
+  base-url: http://localhost:8000
+  connect-timeout-ms: 3000          # 建连超时（毫秒）
+  read-timeout-ms: 60000            # 读超时（毫秒，非流式 LLM 生成可能较慢）
+  max-response-bytes: 16777216      # 最大响应字节（16MB，避免 SSE 大响应被截断）
+  pool:
+    max-connections: 200            # Reactor Netty 连接池最大连接数
+    pending-acquire-timeout-ms: 5000 # 连接池满时等待获取连接的超时（毫秒）

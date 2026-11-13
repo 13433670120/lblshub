@@ -35,7 +35,7 @@
 
 ## 开发顺序
 
-WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 → traceId 落库 → 降级 + 全链路验证
+WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析） → SSE 流式透传 → traceId 落库 → 降级 + 全链路验证
 
 ---
 
@@ -46,7 +46,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 需要完成：
 
 1. WebClient Bean 配置：连接池（Reactor Netty）、连接/读写超时、最大响应字节（避免 SSE 大响应被截断）
-2. AI 服务配置项：`ai-service.base-url`（默认 `http://localhost:8000`）、超时时间全部外置到 application-dev.yml
+2. AI 服务配置项：`ai-service.base-url`（默认 `http://localhost:8000`）、超时时间全部外置到 application.yml（非敏感可提交；本地 dev 如需覆盖可在 application-dev.yml 追加 `ai-service` 段）
 3. 通用封装 `AiServiceClient`：统一 GET/POST 调用、响应解包、错误转换（Python 返回错误 → 抛 BusinessException，不裸抛 500）
 4. 统一异常处理：Python 超时 / 连接不可用 → 捕获并转友好错误码与提示
 
@@ -63,28 +63,74 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 
 ---
 
-## 第2轮：AI 网关接口 + 文档解析触发
+## 第2轮：AI 网关接口 + 知识库入库（日志 + 文档解析）
 
-任务：新增 Java AI 网关 Controller，对外暴露统一 AI 入口，内部转发 Python；打通「文档上传 → 解析 → 状态回写」闭环。
+任务：新增 Java AI 网关 Controller，对外暴露统一 AI 入口，内部转发 Python；打通「日志入库 / 文档上传解析 → 向量库写入 → 状态回写」的知识库入库闭环。
+
+> 前置说明：阶段三只交付了 5 条功能链路与检索 / 分块 / Embedding 等底层能力，**未提供任何「解析入库」REST 接口**（阶段三第 3 轮评审遗留，见待办清单 #6「入库接口已延后到阶段四」）。本轮需要 Python 侧配合新增入库 / 删除接口（属「联调必要前置、少量修正 ai-python-service」范畴），Java 侧在日志增删改与文件上传 / 删除时触发。数据源与接口约定见下方「入库设计」，实现时必须两侧同时对齐，避免「向量库 metadata 与检索过滤对不上」。
 
 需要完成：
 
 1. AI 网关 Controller：对外统一入口 `POST /api/ai/chat`（chatType 字段路由），接收 query/sessionId/chatType/参数 → WebClient 转 Python 对应接口 → 返回 Result
 2. 对接 5 条链路：知识问答、复盘总结、日志生成、代码分析、接口文档（对应阶段三各功能接口，接口细节以阶段三为准）；并转发 code-analysis 检索化新增的 `POST /api/ai/code-analysis/archive`（确认归档）与 `GET /api/ai/code-analysis/stats`（高频统计）
-3. 文档解析触发：文件上传后（阶段二已有上传接口）触发 Python 解析，解析结果回写 `knowledge_file` 的 status / chunkCount / errMsg
+3. 知识库入库（本阶段核心）：Python 侧新增入库 / 删除接口；Java 侧在日志增删改、文件上传 / 删除时触发，写入向量库 `dev_log_knowledge`，并回写 `knowledge_file` 状态
 4. 处理待办清单 #4：解析时物理文件不存在 → 回写 `status=FAILED` + `errMsg`，不让解析链路抛异常崩掉
+5. 处理待办清单 #6：入库 / 删除后调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
+
+### 入库设计（数据源 + metadata 约定）
+
+向量库 `dev_log_knowledge` 统一存两类数据，用 `source_type` 区分；检索侧按 `tag` / `log_type` / `category` / `timestamp` 过滤：
+
+| 数据源 | 触发时机 | 分块 id 前缀 | metadata 字段 |
+|--------|---------|-------------|--------------|
+| 开发日志 `dev_log` | 日志新增 / 编辑 / 删除时同步入库 / 删除 | `log-{logId}-chunk{j}` | `source_type=log`、`source_id=logId`、`tag=日志标签`、`log_type=type`（学习/开发/问题）、`timestamp=create_time` |
+| 上传文档 `knowledge_file` | 文件上传后异步解析入库 | `file-{docId}-chunk{j}` | `source_type=file`、`source_id=docId`、`category=分类`、`timestamp=上传时间` |
+
+- 两类都写 `source_type` / `source_id` / `timestamp`，删除时按 `source_type + source_id` 精确清理，与业务逻辑删除一一对应。
+- 日志标签：`tag` 存单个标签字符串（检索 `tags` 过滤用 `$in` 匹配单值 `tag`，语义不变）；多标签日志按标签冗余入库（每个标签一份 chunk），保证按任意标签过滤都能命中；无标签时 `tag` 置空。此时分块总数 = 分块数 × 标签数，`chunk_count` 按实际写入数回写。
+- 文档无 `tag` / `log_type`，用 `category` 过滤；需给检索链路新增 `category` 过滤支持（见下）。
+
+### Python 侧新增接口（本轮前置，需先落地）
+
+1. 日志入库 `POST /api/ai/knowledge/ingest-log`
+   - 请求：`{ "log_id": 1, "title": "...", "content": "...", "log_type": "学习", "tags": ["java"], "timestamp": 1750000000 }`（`timestamp` 为 epoch 秒，Java 侧把 `create_time` 转换后传入）
+   - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写 ChromaDB（metadata 如上）→ `retriever.refresh_bm25()`
+   - 幂等：先按 `source_type=log & source_id=logId` 删除旧块再写，编辑日志重复入库不产生脏数据
+   - 响应：`{ "chunk_count": 5 }`
+
+2. 文档解析入库 `POST /api/ai/knowledge/ingest-file`
+   - 请求：`{ "doc_id": 5, "file_path": "2026/09/28/xxx.pdf", "file_type": "pdf", "category": "后端" }`
+   - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写 ChromaDB（metadata 如上）→ `retriever.refresh_bm25()`
+   - 幂等：先删旧块再写
+   - 文件不存在 / 解析失败：返回错误信息（不抛 500），Java 据此回写 `FAILED + errMsg`
+   - 响应：`{ "chunk_count": 12 }`
+   - 依赖：pdf/docx 解析库（pypdf / python-docx 等）写入 requirements.txt（遵守 CLAUDE.md 第 7 条）
+
+3. 删除 `DELETE /api/ai/knowledge/{source_type}/{source_id}`
+   - 按 `where={source_type, source_id}` 删除对应块 → `retriever.refresh_bm25()`；无匹配块时静默成功（幂等）
+
+4. 检索过滤扩展：`build_metadata_filter` / `build_metadata_predicate` / `retriever.retrieve` / `knowledge_qa` / `summary` 新增 `category` 过滤（新增 `FIELD_CATEGORY` 常量），让知识库文档可按分类检索
+
+### Java 侧触发与状态回写
+
+1. 日志入库：`DevLog` 新增 / 编辑 / 删除时同步调用 Python `ingest-log` / `delete`；**失败仅告警不阻断日志 CRUD**（AI 服务不可用时日志仍可正常增删改查，向量库一致性靠后续「重建索引」兜底）
+2. 文件解析：`FileServiceImpl.upload` 落库后异步触发 Python `ingest-file`；上传接口立即返回 `PENDING`，后台解析流程先置 `PARSING`，成功回写 `DONE + chunkCount`，失败回写 `FAILED + errMsg`（异步，避免上传接口被重解析拖慢）
+3. 文件删除：`/api/file/{id}` 与 `/api/knowledge-file/{id}` 删除时同步调用 Python `delete`（清向量库对应块）
 
 要求：
 
-- Java 只做转发与落库，不实现任何 RAG / 向量检索 / LLM 解析逻辑（遵守 CLAUDE.md）
+- Java 只做转发、触发与状态回写，不实现任何 RAG / 向量检索 / LLM / 文档解析逻辑（遵守 CLAUDE.md 第 1、2 条）
+- 入库链路失败不阻断主业务：日志 CRUD 失败仅告警；文件解析失败回写 FAILED 而非抛异常
 - AI 网关接口同样走 JWT 鉴权 + 用户数据权限隔离
 - 生成接口同时输出请求/响应示例（遵守 CLAUDE.md 第 6 条）
 
 验证：
 
 - 5 类意图各调一遍，Java 转 Python 正常返回；code-analysis 的 /archive、/stats 转发正常
-- 上传文件 → 触发解析 → 状态从 PENDING 变 DONE（或 FAILED）
+- 上传文件 → 异步解析 → 状态从 PENDING 经 PARSING 变 DONE（或 FAILED），chunkCount 正确
+- 新增日志 → 向量库出现 `log-{logId}-chunk*` 分块；编辑日志 → 旧块替换；删除日志 → 对应分块删除
 - 文件缺失场景回写 FAILED + errMsg，服务不崩
+- 入库后调 `/api/ai/knowledge-qa`、`/api/ai/summary` 能检索到日志与文档（标签 / 分类过滤生效）
 
 ---
 
@@ -142,7 +188,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 需要完成：
 
 1. Python 不可用/超时兜底：AI 网关返回友好提示（如「AI 服务暂不可用，请稍后再试」），不抛 500、不长时间卡死
-2. 全链路端到端验证：登录 → 上传文档 → 触发解析 → AI 问答 → 流式 → 落库 → 查询对话历史，走通主流程
+2. 全链路端到端验证：登录 → 新增日志（入库）→ 上传文档（解析入库）→ AI 问答 → 复盘 → 流式 → 落库 → 查询对话历史，走通主流程
 3. 接口清单补充：把 AI 网关接口补进 `docs/Java后端接口清单.md`
 
 要求：
@@ -162,7 +208,7 @@ WebClient 底座 → AI 网关接口 + 文档解析触发 → SSE 流式透传 �
 - Java 通过 WebClient 调用 Python 5 条链路全部可用（含 code-analysis 的 /archive、/stats）
 - SSE 流式透传正常，逐字输出，流结束后落库
 - traceId 贯穿全链路，`ai_chat_record` 落库完整（含 traceInfo）
-- 文档上传 → 解析 → 状态回写闭环，文件缺失回写 FAILED
+- 知识库入库闭环（日志 + 文档解析）：日志增删改、文档上传 / 删除均写入或清理向量库，文档状态回写 DONE/FAILED，文件缺失回写 FAILED
 - Python 不可用/超时降级兜底，不抛 500
 
 完成后即可进入阶段五：前端页面开发。

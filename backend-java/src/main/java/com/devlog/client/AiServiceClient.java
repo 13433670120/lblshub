@@ -1,0 +1,111 @@
+package com.devlog.client;
+
+import com.devlog.common.ResultCode;
+import com.devlog.exception.BusinessException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.ClientResponse;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import reactor.core.publisher.Mono;
+
+import java.net.ConnectException;
+import java.net.SocketTimeoutException;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * AI 服务调用客户端（阶段四第 1 轮底座）。
+ * <p>
+ * 职责：统一 GET/POST 调用、响应解包（body 反序列化为 JsonNode）、错误转换。
+ * <ul>
+ *   <li>Python 返回 4xx/5xx → 解析其 Result.message，抛 {@link BusinessException}（不裸抛 500）。</li>
+ *   <li>Python 连接失败 / 超时 → 抛 BusinessException(AI_SERVICE_UNAVAILABLE)（友好提示）。</li>
+ *   <li>全程响应式（返回 Mono），不阻塞 Servlet 线程。</li>
+ * </ul>
+ * 本类只做调用底座，不含业务编排（业务编排在阶段四第 2 轮网关 Controller）。
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class AiServiceClient {
+
+    private final WebClient aiWebClient;
+    private final ObjectMapper objectMapper;
+
+    /** 探活：GET /health */
+    public Mono<JsonNode> health() {
+        return get("/health");
+    }
+
+    /** 通用 GET，返回响应体（JSON 反序列化为 JsonNode） */
+    public Mono<JsonNode> get(String path) {
+        return aiWebClient.get()
+                .uri(path)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::translateHttpError)
+                .bodyToMono(JsonNode.class)
+                .onErrorMap(this::isTransportError, this::translateTransportError);
+    }
+
+    /** 通用 POST（JSON body），返回响应体 */
+    public Mono<JsonNode> post(String path, Object body) {
+        return aiWebClient.post()
+                .uri(path)
+                .bodyValue(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::translateHttpError)
+                .bodyToMono(JsonNode.class)
+                .onErrorMap(this::isTransportError, this::translateTransportError);
+    }
+
+    /** 把 Python 的 4xx/5xx 响应转成 BusinessException（取 Result.message 作为提示） */
+    private Mono<BusinessException> translateHttpError(ClientResponse response) {
+        return response.bodyToMono(String.class)
+                .defaultIfEmpty("")
+                .map(body -> new BusinessException(response.statusCode().value(), extractMessage(body)));
+    }
+
+    /** 判断是否为传输层错误（连接失败 / 超时），这类错误才降级为友好提示 */
+    private boolean isTransportError(Throwable e) {
+        if (e instanceof WebClientRequestException) {
+            return true;
+        }
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            // 覆盖 ConnectException、SocketTimeoutException 及 netty 的 ConnectTimeout/ReadTimeout
+            // 子类（netty ConnectTimeoutException 继承 ConnectException、ReadTimeoutException 继承 TimeoutException）
+            if (t instanceof ConnectException
+                    || t instanceof SocketTimeoutException
+                    || t instanceof TimeoutException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 传输层错误 → BusinessException(AI_SERVICE_UNAVAILABLE)，不把连接堆栈暴露给前端 */
+    private BusinessException translateTransportError(Throwable e) {
+        log.warn("调用 AI 服务失败（连接/超时）：{}", e.getMessage());
+        return new BusinessException(ResultCode.AI_SERVICE_UNAVAILABLE);
+    }
+
+    /** 从 Python Result JSON 里提取 message 字段，取不到用兜底文案 */
+    private String extractMessage(String body) {
+        if (body == null || body.isBlank()) {
+            return "AI 服务返回错误";
+        }
+        try {
+            JsonNode node = objectMapper.readTree(body);
+            JsonNode message = node.get("message");
+            if (message != null && message.isTextual() && !message.asText().isBlank()) {
+                return message.asText();
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 响应体，走兜底文案
+        }
+        return "AI 服务返回错误";
+    }
+}

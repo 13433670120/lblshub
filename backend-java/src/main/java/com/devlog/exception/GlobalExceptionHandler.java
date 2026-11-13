@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 
 /**
  * 全局异常处理器，统一将异常转换为 Result 返回，避免异常堆栈直接暴露给前端。
@@ -65,6 +66,13 @@ public class GlobalExceptionHandler {
     public Result<Void> handleMaxUploadSizeExceeded(MaxUploadSizeExceededException e) {
         log.warn("上传文件超过系统限制：{}", e.getMessage());
         return Result.fail(ResultCode.PARAM_ERROR.getCode(), "上传文件超过系统允许的最大限制");
+    }
+
+    /** AI 服务连接/超时（阶段四：Python 不可用时友好降级，不暴露连接堆栈） */
+    @ExceptionHandler(WebClientRequestException.class)
+    public Result<Void> handleWebClientRequestException(WebClientRequestException e) {
+        log.warn("AI 服务请求失败：{}", e.getMessage());
+        return Result.fail(ResultCode.AI_SERVICE_UNAVAILABLE);
     }
 
     /** 兜底异常，记录完整堆栈便于排查 */
