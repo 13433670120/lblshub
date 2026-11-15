@@ -46,7 +46,7 @@ def _redis_available() -> bool:
 
 def test_build_key() -> None:
     from app.config import get_settings
-    from app.services import knowledge_qa
+    from app.services import summary
     from app.utils import cache as cache_mod
 
     a = cache_mod.build_key("knowledge_qa", {"query": "Q", "tags": []})
@@ -60,9 +60,9 @@ def test_build_key() -> None:
     d = cache_mod.build_key("log_generate", {"query": "Q", "tags": []})
     assert a != d, "不同 chat_type 应得到不同 key"
 
-    # 服务层已对 tags 排序，顺序不同不影响 key（检索过滤「或」关系，顺序无关）
-    k1 = knowledge_qa._key("Q", ["a", "b"], None, None, None)
-    k2 = knowledge_qa._key("Q", ["b", "a"], None, None, None)
+    # summary 仍用 tags 过滤（或关系），服务层已排序，顺序不同不影响 key
+    k1 = summary._key("week", ["a", "b"], None, None, None, None)
+    k2 = summary._key("week", ["b", "a"], None, None, None, None)
     assert k1 == k2, "tags 顺序不同应得到相同 key"
     print("[cache] build_key 确定性 + chat_type/输入区分 + tags 顺序归一化 OK")
 

@@ -38,10 +38,11 @@ def build_key(chat_type: str, params: dict[str, Any]) -> str:
     """构造缓存 key：chat_type + 请求参数 + 配置指纹，md5 摘要后带前缀返回。
 
     配置指纹折叠「会影响输出」的配置：llm 的 model/temperature/max_tokens、Prompt 模板、
-    检索参数（retrieval）、报错库参数（error_log）。retrieval / error_log / prompts 整体
-    model_dump 入指纹（无敏感字段，永不再漏字段），llm 只手写影响输出的三项（不整块，
-    避免 api_key 进入签名）。这些值随 config.yaml 热加载变化时 key 自动变化，从而避免
-    返回旧配置（含旧 Prompt / 旧检索参数）下生成、或检索参数错配的过期结果。
+    检索参数（retrieval）、报错库参数（error_log）、向量库（chroma）、本地模型（models）。
+    retrieval / error_log / prompts / chroma / models 整体 model_dump 入指纹（均无敏感字段，
+    永不再漏字段），llm 只手写影响输出的三项（不整块，避免 api_key 进入签名）。这些值随
+    config.yaml 热加载变化时 key 自动变化，从而避免返回旧配置（含旧 Prompt / 旧检索参数 /
+    旧向量库 / 旧模型）下生成、或检索参数错配的过期结果。
     """
     cfg = get_settings()
     signature = {
@@ -61,6 +62,10 @@ def build_key(chat_type: str, params: dict[str, Any]) -> str:
             # 影响检索输出的参数，key 都会变，避免「调参却命中旧配置结果」
             "retrieval": cfg.retrieval.model_dump(),
             "error_log": cfg.error_log.model_dump(),
+            # 向量库 / 模型配置整块入指纹：换 collection（检索别的库）或换 embedding/reranker
+            # 模型（向量语义全变）时，key 变化，避免命中旧库 / 旧模型检索的缓存
+            "chroma": cfg.chroma.model_dump(),
+            "models": cfg.models.model_dump(),
         },
     }
     # sort_keys 保证 dict 键顺序不影响 key；default=str 兜底非 JSON 原生类型（如 None/枚举）
