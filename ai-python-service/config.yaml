@@ -16,7 +16,8 @@ llm:
   timeout: 60                 # 单次请求超时（秒）
 
 chroma:
-  collection_name: dev_log_knowledge   # 向量集合名
+  collection_name: dev_log_knowledge       # 日志库（复盘总结检索源）
+  doc_collection_name: knowledge_doc       # 知识文档库（知识库问答检索源）
 
 # 检索链路参数（第 3 轮混合检索 + RRF 融合 + 重排使用）
 retrieval:

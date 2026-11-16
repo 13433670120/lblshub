@@ -105,25 +105,28 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 
 | collection | 存什么 | 检索方 | 分块 id 前缀 | metadata 字段 |
 |-----------|--------|--------|-------------|--------------|
-| `dev_log_knowledge`（日志库，已有） | 开发日志 `dev_log` | summary（复盘总结） | `log-{logId}-chunk{j}` | `source_id=logId`、`tag=日志标签`、`log_type=type`（学习/开发/问题）、`timestamp=create_time` |
+| `dev_log_knowledge`（日志库，已有） | 开发日志 `dev_log` | summary（复盘总结） | `log-{logId}-t{k}-chunk{j}` | `source_id=logId`、`tag=日志标签`、`log_type`（值来自 dev_log.type：学习/开发/问题）、`timestamp=create_time` |
 | `knowledge_doc`（文档库，本轮新增） | 上传文档 `knowledge_file` | knowledge_qa（知识库问答） | `file-{docId}-chunk{j}` | `source_id=docId`、`category=分类`、`timestamp=上传时间` |
 
-- 两类都写 `source_id` / `timestamp`，删除时按 `source_id` 精确清理，与业务逻辑删除一一对应（`source_type` 仅在删除接口路径上区分归属 collection，不再作为 metadata 字段）。
-- 日志标签：`tag` 存单个标签字符串（检索 `tags` 过滤用 `$in` 匹配单值 `tag`，语义不变）；多标签日志按标签冗余入库（每个标签一份 chunk），保证按任意标签过滤都能命中；无标签时 `tag` 置空。此时分块总数 = 分块数 × 标签数，`chunk_count` 按实际写入数回写。
+- 两类都写 `source_id` / `timestamp`，删除时按 `source_id` 精确清理，与业务逻辑删除一一对应（`source_type` 仅在删除接口路径上区分归属 collection，不再作为 metadata 字段）。`source_id` 是删除定位字段、非检索过滤字段，代码无常量（检索过滤字段常量见 `vector_store` 的 `FIELD_TAG` / `FIELD_TYPE` / `FIELD_CATEGORY` / `FIELD_TIMESTAMP`），入库与删除两侧拼写必须一致。
+- 日志标签：`tag` 存单个标签字符串（检索 `tags` 过滤用 `$in` 匹配单值 `tag`，语义不变）；多标签日志按标签冗余入库（每个标签一份 chunk），保证按任意标签过滤都能命中；无标签时 `tag` 置空、仅一份 chunk。此时分块总数 = 分块数 × 标签数（无标签时 = 分块数），`chunk_count` 按实际写入数回写。
+- 分块 id 唯一性（关键）：日志库 id 用 `log-{logId}-t{k}-chunk{j}`，`j` 为分块序号（0 起）、`k` 为标签序号（0 起，无标签时 `k` 恒 0）。多标签冗余必须靠 `k` 区分，否则同 `logId` 同分块在多个标签下 id 冲突——ChromaDB `add` 对已存在 id 不覆盖，会导致除首个标签外的块丢失。
 - 文档无 `tag` / `log_type`，检索走 `category` 过滤；日志库无 category。
-- 检索侧改动：`knowledge_qa` 从日志库切到文档库（新增文档库 VectorStore / retriever 单例，复用 `VectorStore(collection_name=...)` 与 `HybridRetriever(vector_store=...)` 的注入能力）；`summary` 保持检索日志库不变。
+- 检索侧改动（**已实现，本轮无需再做**）：`knowledge_qa` 已从日志库切到文档库（`retriever.get_doc_retriever` + `category` 过滤，见 `vector_store.get_doc_vector_store` / `knowledge_qa.retrieve_docs`）；`summary` 保持检索日志库 `get_retriever` 不变。
 
 ### Python 侧新增接口（本轮前置，需先落地）
 
+> 检索过滤扩展（`category` 过滤、文档库 collection `knowledge_doc`、`get_doc_retriever`、knowledge_qa 切文档库）已在代码中完成，本轮只需新增下面 3 个入库 / 删除接口。
+
 1. 日志入库 `POST /api/ai/knowledge/ingest-log`（写日志库 `dev_log_knowledge`）
    - 请求：`{ "log_id": 1, "title": "...", "content": "...", "log_type": "学习", "tags": ["java"], "timestamp": 1750000000 }`（`timestamp` 为 epoch 秒，Java 侧把 `create_time` 转换后传入）
-   - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写日志库（metadata 如上）→ `retriever.refresh_bm25()`
+   - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写日志库（metadata 如上）→ `get_retriever().refresh_bm25()`（刷新日志库 BM25）
    - 幂等：先按 `source_id=logId` 删除旧块再写，编辑日志重复入库不产生脏数据
    - 响应：`{ "chunk_count": 5 }`
 
 2. 文档解析入库 `POST /api/ai/knowledge/ingest-file`（写文档库 `knowledge_doc`）
-   - 请求：`{ "doc_id": 5, "file_path": "2026/09/28/xxx.pdf", "file_type": "pdf", "category": "后端" }`
-   - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库（metadata 如上）→ `retriever.refresh_bm25()`
+   - 请求：`{ "doc_id": 5, "file_path": "D:/…/upload/2026/09/28/xxx.pdf", "file_type": "pdf", "category": "后端" }`（`file_path` 为**绝对路径**：Java 侧把 `FileStorageProperties.baseDir` 解析出的绝对路径与相对文件名拼接后传入，Python 侧直接读、不做路径拼接）
+   - 逻辑：读取物理文件（绝对路径）→ 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库（metadata 如上）→ `get_doc_retriever().refresh_bm25()`（刷新文档库 BM25）
    - 幂等：先删旧块再写
    - 文件不存在 / 解析失败：返回错误信息（不抛 500），Java 据此回写 `FAILED + errMsg`
    - 响应：`{ "chunk_count": 12 }`
@@ -131,9 +134,7 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 
 3. 删除 `DELETE /api/ai/knowledge/{source_type}/{source_id}`
    - `source_type` ∈ {`log`, `file`}：映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）
-   - 按 `where={source_id}` 删除对应块 → `retriever.refresh_bm25()`；无匹配块时静默成功（幂等）
-
-4. 检索过滤扩展：文档库检索新增 `category` 过滤（`build_metadata_filter` / `build_metadata_predicate` / `retriever.retrieve` 新增 `FIELD_CATEGORY` 常量），`knowledge_qa` 的 `retrieve_docs` 透传 `category`；`summary` 保持按 `tag` / `log_type` / 时间过滤日志库不变
+   - 按 `where={source_id}` 删除对应块 → refresh 对应 retriever 的 BM25（log → `get_retriever()`，file → `get_doc_retriever()`）；无匹配块时静默成功（幂等）
 
 ### Java 侧触发与状态回写
 
