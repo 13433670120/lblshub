@@ -23,7 +23,7 @@
 
 ## 阶段四总目标
 
-只操作 backend-java（联调中发现的问题可少量修正 ai-python-service），通过 WebClient 调用 Python AI 服务，打通「前端/外部 → Java → Python → 返回」完整链路，AI 对话数据真实落库 `ai_chat_record`。
+主要操作 backend-java（知识库入库需在 ai-python-service 新增入库 / 删除接口，属联调必要前置），通过 WebClient 调用 Python AI 服务，打通「前端/外部 → Java → Python → 返回」完整链路，AI 对话数据真实落库 `ai_chat_record`。
 
 最终输出：AI 网关接口 + SSE 流式透传 + traceId 全链路落库 + 降级兜底，整套链路可端到端跑通，为阶段五前端提供稳定接口。
 
@@ -35,7 +35,7 @@
 
 ## 开发顺序
 
-WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析） → SSE 流式透传 → traceId 落库 → 降级 + 全链路验证
+WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（日志 + 文档解析） → SSE 流式透传 → traceId 落库 → 降级 + 全链路验证
 
 ---
 
@@ -63,19 +63,41 @@ WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析�
 
 ---
 
-## 第2轮：AI 网关接口 + 知识库入库（日志 + 文档解析）
+## 第2轮（上）：AI 网关接口 + 5 条链路转发
 
-任务：新增 Java AI 网关 Controller，对外暴露统一 AI 入口，内部转发 Python；打通「日志入库 / 文档上传解析 → 向量库写入 → 状态回写」的知识库入库闭环。
-
-> 前置说明：阶段三只交付了 5 条功能链路与检索 / 分块 / Embedding 等底层能力，**未提供任何「解析入库」REST 接口**（阶段三第 3 轮评审遗留，见待办清单 #6「入库接口已延后到阶段四」）。本轮需要 Python 侧配合新增入库 / 删除接口（属「联调必要前置、少量修正 ai-python-service」范畴），Java 侧在日志增删改与文件上传 / 删除时触发。数据源与接口约定见下方「入库设计」，实现时必须两侧同时对齐，避免「向量库 metadata 与检索过滤对不上」。
+任务：新增 Java AI 网关 Controller，对外暴露统一 AI 入口，内部转发 Python。本轮**纯 Java 转发**，对接的 Python 侧 5 条链路与 code-analysis 检索化的归档/统计接口均已就绪。
 
 需要完成：
 
 1. AI 网关 Controller：对外统一入口 `POST /api/ai/chat`（chatType 字段路由），接收 query/sessionId/chatType/参数 → WebClient 转 Python 对应接口 → 返回 Result
-2. 对接 5 条链路：知识问答、复盘总结、日志生成、代码分析、接口文档（对应阶段三各功能接口，接口细节以阶段三为准）；并转发 code-analysis 检索化新增的 `POST /api/ai/code-analysis/archive`（确认归档）与 `GET /api/ai/code-analysis/stats`（高频统计）
-3. 知识库入库（本阶段核心）：Python 侧新增入库 / 删除接口；Java 侧在日志增删改、文件上传 / 删除时触发，写入向量库 `dev_log_knowledge`，并回写 `knowledge_file` 状态
-4. 处理待办清单 #4：解析时物理文件不存在 → 回写 `status=FAILED` + `errMsg`，不让解析链路抛异常崩掉
-5. 处理待办清单 #6：入库 / 删除后调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
+2. 对接 5 条链路：知识问答、复盘总结、日志生成、代码分析、接口文档（对应阶段三各功能接口，接口细节以阶段三为准）
+3. 处理待办清单 #8：Java 网关一并转发 code-analysis 检索化新增的 `POST /api/ai/code-analysis/archive`（确认归档）与 `GET /api/ai/code-analysis/stats`（高频统计），不能只对接 5 条原链路
+4. 处理待办清单 #11：统一入口 `/api/ai/chat` 的字段映射——Java 侧把 code_analysis/api_doc 的 `code`、log_generate 的 `description` 映射到 Python 统一入口的 `query`（阶段三已把各链路输入收编到 query）
+
+要求：
+
+- Java 只做转发，不实现任何 RAG / 向量检索 / LLM 逻辑（遵守 CLAUDE.md 第 1、2 条）
+- AI 网关接口同样走 JWT 鉴权 + 用户数据权限隔离
+- 生成接口同时输出请求/响应示例（遵守 CLAUDE.md 第 6 条）
+
+验证：
+
+- 5 类意图各调一遍，Java 转 Python 正常返回
+- code-analysis 的 /archive、/stats 转发正常
+
+---
+
+## 第2轮（下）：知识库入库闭环（日志 + 文档解析）
+
+任务：打通「日志 / 文档 → 向量库写入 → 状态回写」的知识库入库闭环。本阶段核心，需 Python 侧新增入库 / 删除接口、Java 侧触发，两侧同时落地。
+
+> 前置说明：阶段三只交付了 5 条功能链路与检索 / 分块 / Embedding 等底层能力，**未提供任何「解析入库」REST 接口**（阶段三第 3 轮评审遗留，见待办清单 #6「入库接口已延后到阶段四」）。本轮需要 Python 侧配合新增入库 / 删除接口，Java 侧在日志增删改与文件上传 / 删除时触发。数据源与接口约定见下方「入库设计」，实现时必须两侧同时对齐，避免「向量库 metadata 与检索过滤对不上」。
+
+需要完成：
+
+1. 知识库入库（本阶段核心）：Python 侧新增入库 / 删除接口；Java 侧在日志增删改、文件上传 / 删除时触发，写入向量库，并回写 `knowledge_file` 状态
+2. 处理待办清单 #4：解析时物理文件不存在 → 回写 `status=FAILED` + `errMsg`，不让解析链路抛异常崩掉
+3. 处理待办清单 #6：入库 / 删除后调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
 
 ### 入库设计（两个 collection + metadata 约定）
 
@@ -123,12 +145,10 @@ WebClient 底座 → AI 网关接口 + 知识库入库（日志 + 文档解析�
 
 - Java 只做转发、触发与状态回写，不实现任何 RAG / 向量检索 / LLM / 文档解析逻辑（遵守 CLAUDE.md 第 1、2 条）
 - 入库链路失败不阻断主业务：日志 CRUD 失败仅告警；文件解析失败回写 FAILED 而非抛异常
-- AI 网关接口同样走 JWT 鉴权 + 用户数据权限隔离
 - 生成接口同时输出请求/响应示例（遵守 CLAUDE.md 第 6 条）
 
 验证：
 
-- 5 类意图各调一遍，Java 转 Python 正常返回；code-analysis 的 /archive、/stats 转发正常
 - 上传文件 → 异步解析 → 状态从 PENDING 经 PARSING 变 DONE（或 FAILED），chunkCount 正确
 - 新增日志 → 向量库出现 `log-{logId}-chunk*` 分块；编辑日志 → 旧块替换；删除日志 → 对应分块删除
 - 文件缺失场景回写 FAILED + errMsg，服务不崩
