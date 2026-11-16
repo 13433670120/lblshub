@@ -2,7 +2,7 @@
 
 > 阶段三第 4A 轮交付物：5 条 AI 功能链路的 REST 接口 + SSE 流式端点，供阶段四 Java WebClient 调用。
 > 阶段三第 4B 轮新增：LangGraph 意图路由统一入口 `/api/ai/chat`。
-> 阶段四第 2 轮新增：知识库入库 / 删除接口（第 8 节，供 Java 日志 / 文档入库调用）。
+> 阶段四第 2 轮 B / C 新增：知识库入库 / 删除接口（第 8 节，供 Java 日志 / 文档入库调用）。
 > 在线文档：启动服务后访问 http://localhost:8000/docs（Swagger UI）。
 
 ## 0. 通用约定
@@ -49,7 +49,7 @@
 
 `POST /api/ai/knowledge-qa`
 
-检索对象为文档库 `knowledge_doc`（上传的知识文档），按 `category` + 时间范围过滤（阶段四第 2 轮起，检索源从日志库切到文档库）。
+检索对象为文档库 `knowledge_doc`（上传的知识文档），按 `category` + 时间范围过滤（阶段四第 2 轮 C 起，检索源从日志库切到文档库）。
 
 **请求**
 
@@ -349,10 +349,10 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 ---
 
-## 8. 知识库入库接口（阶段四第 2 轮新增）
+## 8. 知识库入库接口（阶段四第 2 轮 B / C 新增）
 
-阶段四第 2 轮新增知识库入库 / 删除接口，供 Java 在日志增删改与文件上传 / 删除时调用，
-把数据写入向量库 `dev_log_knowledge`（数据源与 metadata 约定见 `TargetMDDirectory/stage/stage-4.md` 第 2 轮「入库设计」）。
+阶段四第 2 轮 B / C 新增知识库入库 / 删除接口，供 Java 在日志增删改与文件上传 / 删除时调用，
+把数据写入向量库（日志→`dev_log_knowledge`、文档→`knowledge_doc`，metadata 约定见 `TargetMDDirectory/stage/stage-4.md` 第 2 轮 B / C「入库设计」）。
 
 > 本组接口为阶段四联调前置：阶段三只交付 5 条功能链路，未提供入库接口；阶段四实现日志 / 文档入库前需先落地本组接口。
 
