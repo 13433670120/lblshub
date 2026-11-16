@@ -25,12 +25,23 @@ import logging
 from collections.abc import Iterator
 from contextvars import ContextVar
 
+from openai import (
+    AuthenticationError,
+    BadRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+)
+
 from app.config import get_settings
 from app.core.llm import get_llm_client
 from app.utils import circuit_breaker
 from app.utils import tracing
 
 logger = logging.getLogger(__name__)
+
+# 永久 / 配置错误：需人工修复、重试无意义 —— 降级 + error 告警，但不参与熔断计数
+_AUTH_ERRORS = (AuthenticationError, PermissionDeniedError)   # 401/403 认证/权限
+_BAD_REQUEST_ERRORS = (BadRequestError, NotFoundError)        # 400/404 参数/模型配置错
 
 # 「本次 compute 是否发生过降级」标记，用 ContextVar（而非全局 / threading.local）。
 # 用途：缓存层（app.utils.cache）据此跳过对降级结果的缓存——降级结果（兜底提示）不应被缓存，
@@ -99,7 +110,17 @@ def try_llm(
         if breaker is not None:
             breaker.record_success()
         return text, None
-    except Exception as exc:  # noqa: BLE001 - 降级点：吞掉异常换可用结果
+    except _AUTH_ERRORS as exc:  # noqa: BLE001 - 降级点，但记 error + alert（需人工处理）
+        logger.error("LLM 认证/权限错误（需人工处理），本次降级：%s", exc)
+        tracing.record_stage("fallback", 0, reason=type(exc).__name__, alert="auth")
+        mark_degraded()
+        return None, exc  # 永久错误不熔断计数（重试无意义）
+    except _BAD_REQUEST_ERRORS as exc:  # noqa: BLE001 - 降级点，但记 error + alert（疑似 bug）
+        logger.error("LLM 请求/配置错误（疑似 bug），本次降级：%s", exc)
+        tracing.record_stage("fallback", 0, reason=type(exc).__name__, alert="bad_request")
+        mark_degraded()
+        return None, exc  # 永久错误不熔断计数
+    except Exception as exc:  # noqa: BLE001 - 临时故障/未知异常：降级 + 熔断计数
         logger.warning("LLM 调用失败，触发降级：%s", exc)
         tracing.record_stage("fallback", 0, reason=type(exc).__name__)
         mark_degraded()

@@ -100,7 +100,61 @@ def test_try_llm_circuit_short_circuit() -> None:
     print(f"[circuit] try_llm 连续失败 {threshold} 次后短路跳过 LLM OK")
 
 
+def test_error_classification() -> None:
+    """错误分级：永久错误降级 + 告警 + 不熔断；临时错误降级 + 熔断。"""
+    from app.config import get_settings
+    from app.utils import circuit_breaker as cb
+    from app.utils import fallback as fmod
+    from app.utils import tracing
+
+    class PermanentError(Exception):
+        pass
+
+    class TransientError(Exception):
+        pass
+
+    breaker = cb.get_circuit_breaker()
+    threshold = get_settings().circuit.failure_threshold
+
+    # 1) 永久错误（认证/权限）：连续失败 threshold+2 次也不熔断，且 trace 带 alert 标记
+    breaker.reset()
+
+    class AuthFailLLM:
+        def chat(self, *a, **k):
+            raise PermanentError("401 key 失效")
+
+    tracing.new_trace(chat_type="log_generate")
+    with patch.object(fmod, "_AUTH_ERRORS", (PermanentError,)), patch.object(
+        fmod, "get_llm_client", return_value=AuthFailLLM()
+    ):
+        for _ in range(threshold + 2):
+            text, exc = fmod.try_llm([{"role": "user", "content": "x"}])
+            assert text is None and isinstance(exc, PermanentError)
+    assert breaker.state == cb.CLOSED, f"永久错误不应触发熔断，实际 {breaker.state}"
+    fallback_stages = [s for s in tracing.get_trace().stages if s.name == "fallback"]
+    assert any(s.meta.get("alert") == "auth" for s in fallback_stages), "永久错误 trace 应带 alert=auth"
+
+    # 2) 临时错误（超时/连接）：连续失败 threshold 次触发熔断
+    breaker.reset()
+
+    class TimeoutLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, *a, **k):
+            self.calls += 1
+            raise TransientError("timeout")
+
+    with patch.object(fmod, "get_llm_client", return_value=TimeoutLLM()):
+        for _ in range(threshold):
+            fmod.try_llm([{"role": "user", "content": "x"}])
+    assert breaker.state == cb.OPEN, "临时错误连续失败应触发熔断"
+
+    print("[circuit] 错误分级：永久错误不熔断 + alert 标记、临时错误熔断 OK")
+
+
 if __name__ == "__main__":
     test_circuit_breaker_state_machine()
     test_try_llm_circuit_short_circuit()
+    test_error_classification()
     print("\n[全部通过] 第 7 轮熔断验证完成")
