@@ -205,7 +205,11 @@ def test_cache_integration() -> None:
 
     from app.config import get_settings
     from app.services import knowledge_qa
+    from app.utils import circuit_breaker as cb
     from app.utils import fallback as fmod
+
+    # 重置熔断器：前面 fallback 测试连续失败会打开熔断，避免短路本测试的 LLM 调用
+    cb.get_circuit_breaker().reset()
 
     docs = [{"document": "片段A", "id": "1", "score": 0.9, "source": "vector", "metadata": {}}]
     r = redis_lib.Redis.from_url(get_settings().cache.url, decode_responses=True)
@@ -268,7 +272,10 @@ def test_endpoint_no_500() -> None:
 
     from app.main import app
     from app.services import knowledge_qa
+    from app.utils import circuit_breaker as cb
     from app.utils import fallback as fmod
+
+    cb.get_circuit_breaker().reset()
 
     class TimeoutLLM:
         def chat(self, *a, **k):

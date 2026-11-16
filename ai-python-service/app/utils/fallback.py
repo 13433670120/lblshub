@@ -14,6 +14,9 @@ LLM 超时 / 报错时自动降级返回可用结果，保证接口不抛 500（
 降级触发时记录一条 ``fallback`` 阶段（含异常类型）到 trace，与第 6 轮可观测打通：
 一次请求能看出「llm 阶段超时 -> fallback 阶段触发」的完整因果链。
 
+熔断（见 ``app/utils/circuit_breaker.py``）：LLM 连续失败达到阈值后短路跳过 LLM 直接降级
+（快失败），避免 LLM 整体故障时每个请求白等 timeout；冷却后放一个探测验证恢复。
+
 开关：``fallback.enabled=false`` 时直接透传异常（便于测试真实失败路径 / 压测定位）。
 """
 from __future__ import annotations
@@ -24,6 +27,7 @@ from contextvars import ContextVar
 
 from app.config import get_settings
 from app.core.llm import get_llm_client
+from app.utils import circuit_breaker
 from app.utils import tracing
 
 logger = logging.getLogger(__name__)
@@ -74,16 +78,33 @@ def try_llm(
 
     - 内容生成（经 :func:`call_llm` 包装）：失败后换成检索结果 / 兜底提示。
     - 控制面调用（意图分类 / 报错元信息提取）：失败后换成确定性兜底。
+
+    熔断（第 7 轮稳定性增强）：连续失败达到阈值后短路跳过 LLM 直接降级（快失败），
+    冷却后放一个探测验证恢复；成功清零连续失败计数。
     """
     if not get_settings().fallback.enabled:
         # 降级关闭：直接调用，异常上抛（用于测试真实失败路径）
         return get_llm_client().chat(messages, temperature=temperature, max_tokens=max_tokens), None
+
+    breaker = circuit_breaker.get_circuit_breaker()
+    if breaker is not None and not breaker.allow():
+        # 熔断打开：短路跳过 LLM，直接降级（不等待 timeout）
+        logger.warning("LLM 熔断打开，短路跳过调用直接降级")
+        tracing.record_stage("fallback", 0, reason="circuit_open")
+        mark_degraded()
+        return None, None
+
     try:
-        return get_llm_client().chat(messages, temperature=temperature, max_tokens=max_tokens), None
+        text = get_llm_client().chat(messages, temperature=temperature, max_tokens=max_tokens)
+        if breaker is not None:
+            breaker.record_success()
+        return text, None
     except Exception as exc:  # noqa: BLE001 - 降级点：吞掉异常换可用结果
         logger.warning("LLM 调用失败，触发降级：%s", exc)
         tracing.record_stage("fallback", 0, reason=type(exc).__name__)
         mark_degraded()
+        if breaker is not None:
+            breaker.record_failure()
         return None, exc
 
 

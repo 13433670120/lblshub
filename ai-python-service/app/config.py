@@ -159,6 +159,17 @@ class FallbackSettings(BaseModel):
     stream_note: str = "（AI 服务中断，请稍后重试。）"
 
 
+class CircuitBreakerSettings(BaseModel):
+    """LLM 熔断参数（连续失败短路，避免 LLM 整体故障时每个请求白等 timeout）。
+
+    与 cache 的 fail-open（连接失败短路）对称，补齐「缓存熔断 + LLM 熔断 + 降级」的稳定性闭环。
+    """
+
+    enabled: bool = True
+    failure_threshold: int = 3       # 连续失败 N 次打开熔断
+    cooldown_seconds: float = 30.0   # 熔断冷却时间，之后半开放一个探测请求验证恢复
+
+
 class Settings(BaseModel):
     """顶层配置聚合，业务代码统一通过 get_settings() 访问。
 
@@ -176,6 +187,7 @@ class Settings(BaseModel):
     service: ServiceSettings = Field(default_factory=ServiceSettings)
     cache: CacheSettings = Field(default_factory=CacheSettings)
     fallback: FallbackSettings = Field(default_factory=FallbackSettings)
+    circuit: CircuitBreakerSettings = Field(default_factory=CircuitBreakerSettings)
 
 
 class _EnvSettings(BaseSettings):
