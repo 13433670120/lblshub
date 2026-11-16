@@ -9,11 +9,15 @@ code_analysis / api_doc），供统一入口 ``/api/ai/chat`` 在未显式指定
 """
 from __future__ import annotations
 
+import logging
+
 from app.config import get_settings
 from app.core.prompts import render_prompt
 from app.schemas.chat import ChatType
 from app.utils import tracing
 from app.utils import fallback
+
+logger = logging.getLogger(__name__)
 
 # 别名归一化表：LLM 可能输出英文枚举名、中文名或近义说法，统一归一到 5 类枚举值。
 # 同一类目内多个别名指向同一 target，因此子串匹配顺序不影响跨类正确性。
@@ -76,8 +80,31 @@ def normalize_intent(raw: str | None) -> str | None:
     return None
 
 
+# 确定性关键词兜底（LLM 分类失败 / 不可用时启用）：按明显关键词合理路由，
+# 避免「总结 / 复盘」等强信号查询因 LLM 抖动误落到通用兜底 knowledge_qa。
+# 顺序即优先级：先匹配的规则生效（如「帮我总结本周的开发日志」同时含「总结」与「日志」，
+# 应命中 summary 而非 log_generate）。
+_KEYWORD_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("总结", "复盘", "回顾", "周报", "月报"), "summary"),
+    (("报错", "异常", "堆栈", "exception", "npe", "bug"), "code_analysis"),
+    (("接口文档", "文档生成", "api文档", "接口说明"), "api_doc"),
+    (("生成日志", "写日志", "日志生成", "开发日志"), "log_generate"),
+)
+
+
+def keyword_classify(query: str) -> str | None:
+    """确定性关键词兜底分类：命中返回 5 类枚举值之一，无法判断返回 None。"""
+    text = (query or "").lower()
+    if not text:
+        return None
+    for keywords, target in _KEYWORD_RULES:
+        if any(k in text for k in keywords):
+            return target
+    return None
+
+
 def classify_intent(query: str) -> str:
-    """LLM 分类用户输入到 5 类意图之一，解析失败回退兜底链路。"""
+    """LLM 分类用户输入到 5 类意图之一，解析失败时按关键词兜底、再退到兜底链路。"""
     cfg = get_settings()
     messages = [
         {"role": "system", "content": render_prompt(cfg.prompts.intent_classify_system)},
@@ -89,7 +116,13 @@ def classify_intent(query: str) -> str:
     # 第 7 轮降级：LLM 分类失败时回退到 router.fallback_type（try_llm 不抛异常）。
     with tracing.span("classify"):
         raw, _ = fallback.try_llm(messages, temperature=cfg.router.temperature)
-    chat_type = normalize_intent(raw) or cfg.router.fallback_type
+    chat_type = normalize_intent(raw)
+    if chat_type is None:
+        # LLM 分类失败 / 输出不可解析：先试确定性关键词，仍无法判断才用通用兜底。
+        chat_type = keyword_classify(query)
+        if chat_type is not None:
+            logger.info("意图分类 LLM 失败，关键词兜底命中 %s", chat_type)
+    chat_type = chat_type or cfg.router.fallback_type
     tracing.set_chat_type(chat_type)
     return chat_type
 

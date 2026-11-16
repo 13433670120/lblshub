@@ -67,12 +67,20 @@ class FakeLLM:
 
 
 def _patch_services() -> None:
-    """给各 service 模块 + router 打桩 LLM，并打桩检索（返回固定 docs / 报错案例）。"""
-    from app.services import api_doc, code_analysis, knowledge_qa, log_generate, summary
-    from app.workflow import router
+    """打桩 LLM（非流式走 fallback、流式走各 service）+ 禁用缓存 + 打桩检索。
 
-    for mod in (knowledge_qa, summary, log_generate, code_analysis, api_doc, router):
+    第 7 轮起非流式链路经 ``fallback.call_llm/try_llm`` 调用 LLM（内部用 fallback 模块
+    自己 import 的 ``get_llm_client``），流式链路则在各 service 模块内直接用各自 import 的
+    ``get_llm_client``，故需分别打桩；同时关闭结果缓存，保证打桩结果确定性（不受 Redis 命中影响）。
+    """
+    from app.services import api_doc, code_analysis, knowledge_qa, log_generate, summary
+    from app.utils import cache as result_cache
+    from app.utils import fallback
+
+    mock.patch.object(fallback, "get_llm_client", return_value=FakeLLM()).start()
+    for mod in (knowledge_qa, summary, log_generate, code_analysis, api_doc):
         mock.patch.object(mod, "get_llm_client", return_value=FakeLLM()).start()
+    mock.patch.object(result_cache, "get_result_cache", return_value=None).start()
 
     mock.patch.object(knowledge_qa, "retrieve_docs", return_value=SAMPLE_DOCS).start()
 
@@ -86,6 +94,7 @@ def _patch_services() -> None:
 
 
 def test_router() -> None:
+    from app.utils import fallback
     from app.workflow import router
 
     # 别名归一化：英文枚举 / 中文 / 近义说法 / 带前后缀 / 无法识别
@@ -97,17 +106,28 @@ def test_router() -> None:
     assert router.normalize_intent("不是任何类别") is None
     assert router.normalize_intent("") is None
 
-    # LLM 分类：fake 返回枚举名 -> 命中；返回乱码 -> 回退兜底 knowledge_qa
+    # 关键词兜底：LLM 失败/不可用时按明显关键词合理路由
+    assert router.keyword_classify("帮我总结一下本周的开发日志") == "summary"
+    assert router.keyword_classify("java.lang.NullPointerException 怎么修") == "code_analysis"
+    assert router.keyword_classify("帮我写一份接口文档") == "api_doc"
+    assert router.keyword_classify("帮我生成一条开发日志") == "log_generate"
+    assert router.keyword_classify("今天天气怎么样") is None
+
+    # LLM 分类：fake 返回枚举名 -> 命中
     class ClassifyFakeLLM(FakeLLM):
         def chat(self, messages, temperature=None, max_tokens=None):
             return "code_analysis"
 
-    mock.patch.object(router, "get_llm_client", return_value=ClassifyFakeLLM()).start()
+    mock.patch.object(fallback, "get_llm_client", return_value=ClassifyFakeLLM()).start()
     assert router.classify_intent("这行报错怎么回事") == "code_analysis"
 
-    mock.patch.object(router, "get_llm_client", return_value=FakeLLM()).start()
-    assert router.classify_intent("这行报错怎么回事") == "knowledge_qa"  # FakeLLM 返回乱码 -> 兜底
-    print("[router] 别名归一化 + LLM 意图分类（含兜底） OK")
+    # FakeLLM 返回乱码（非枚举）时：含「报错」关键词 -> 关键词兜底 code_analysis
+    mock.patch.object(fallback, "get_llm_client", return_value=FakeLLM()).start()
+    assert router.classify_intent("这行报错怎么回事") == "code_analysis"
+
+    # 乱码 + 无关键词 -> 落到默认兜底 knowledge_qa
+    assert router.classify_intent("今天天气怎么样") == "knowledge_qa"
+    print("[router] 别名归一化 + 关键词兜底 + LLM 意图分类 OK")
 
 
 def test_chat_request_schema() -> None:
