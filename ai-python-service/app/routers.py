@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from sse_starlette.sse import EventSourceResponse
@@ -40,7 +41,8 @@ from app.schemas.chat import (
     SummaryResponse,
 )
 from app.schemas.common import Result
-from app.services import api_doc, code_analysis, error_archive, knowledge_qa, log_generate, summary
+from app.schemas.ingest import IngestResponse, LogIngestRequest
+from app.services import api_doc, code_analysis, error_archive, ingest, knowledge_qa, log_generate, summary
 from app.utils import tracing
 from app.workflow import graph as chat_graph
 
@@ -246,6 +248,23 @@ def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
             yield _sse("error", {"message": str(exc)})
 
     return EventSourceResponse(gen())
+
+
+# ---------------------------------------------------------------------------
+# 知识库入库 / 删除（阶段四第 2 轮 B）：日志入库 + 通用删除
+# ---------------------------------------------------------------------------
+@router.post("/knowledge/ingest-log", response_model=Result[IngestResponse])
+def ingest_log_endpoint(req: LogIngestRequest) -> Result[IngestResponse]:
+    chunk_count = ingest.ingest_log(
+        req.log_id, req.title, req.content, req.log_type, req.tags, req.timestamp,
+    )
+    return Result.ok(IngestResponse(chunk_count=chunk_count))
+
+
+@router.delete("/knowledge/{source_type}/{source_id}", response_model=Result[None])
+def delete_knowledge_endpoint(source_type: Literal["log", "file"], source_id: int) -> Result[None]:
+    ingest.delete_by_source(source_type, source_id)
+    return Result.ok(None)
 
 
 # ---------------------------------------------------------------------------

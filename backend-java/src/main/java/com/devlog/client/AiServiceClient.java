@@ -62,6 +62,16 @@ public class AiServiceClient {
                 .onErrorMap(this::isTransportError, this::translateTransportError);
     }
 
+    /** 通用 DELETE，返回响应体 */
+    public Mono<JsonNode> delete(String path) {
+        return aiWebClient.delete()
+                .uri(path)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::translateHttpError)
+                .bodyToMono(JsonNode.class)
+                .onErrorMap(this::isTransportError, this::translateTransportError);
+    }
+
     /** 把 Python 的 4xx/5xx 响应转成 BusinessException（取 Result.message 作为提示） */
     private Mono<BusinessException> translateHttpError(ClientResponse response) {
         return response.bodyToMono(String.class)

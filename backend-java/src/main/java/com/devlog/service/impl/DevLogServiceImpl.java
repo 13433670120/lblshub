@@ -3,6 +3,7 @@ package com.devlog.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.devlog.client.LogIngestClient;
 import com.devlog.common.ResultCode;
 import com.devlog.dto.DevLogQueryDTO;
 import com.devlog.dto.DevLogSaveDTO;
@@ -20,8 +21,11 @@ import com.devlog.vo.TagVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -38,6 +42,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
 
     private final DevLogTagMapper devLogTagMapper;
     private final TagMapper tagMapper;
+    private final LogIngestClient logIngestClient;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -51,6 +56,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         log.setStatus(StringUtils.hasText(dto.getStatus()) ? dto.getStatus() : DevLog.STATUS_DRAFT);
         save(log);
         saveRelations(log.getId(), userId, dto.getTagIds());
+        scheduleLogSync(log, dto.getTagIds());
         return buildVO(log);
     }
 
@@ -68,6 +74,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         // 重建关联：先逻辑删除旧关联，再按最新标签列表重插
         devLogTagMapper.delete(new LambdaQueryWrapper<DevLogTag>().eq(DevLogTag::getLogId, log.getId()));
         saveRelations(log.getId(), userId, dto.getTagIds());
+        scheduleLogSync(log, dto.getTagIds());
         return buildVO(log);
     }
 
@@ -78,6 +85,8 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         removeById(log.getId());
         // 同步逻辑删除该日志的标签关联，避免残留
         devLogTagMapper.delete(new LambdaQueryWrapper<DevLogTag>().eq(DevLogTag::getLogId, log.getId()));
+        Long logId = log.getId();
+        afterCommit(() -> logIngestClient.deleteLog(logId));
     }
 
     @Override
@@ -140,6 +149,44 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
             relation.setTagId(tagId);
             devLogTagMapper.insert(relation);
         }
+    }
+
+    /** 日志入库：事务内固化解参 -> 事务提交后再同步调 Python ingest-log；失败仅告警（LogIngestClient 内部捕获） */
+    private void scheduleLogSync(DevLog log, List<Long> tagIds) {
+        List<String> tagNames = resolveTagNames(tagIds);
+        long timestamp = log.getCreateTime() == null
+                ? System.currentTimeMillis() / 1000
+                : log.getCreateTime().atZone(ZoneId.systemDefault()).toEpochSecond();
+        Long logId = log.getId();
+        String title = log.getTitle();
+        String content = log.getContent();
+        String type = log.getType();
+        afterCommit(() -> logIngestClient.ingestLog(logId, title, content, type, tagNames, timestamp));
+    }
+
+    /** 事务提交后执行；无活跃事务时立即执行（兜底）。避免「事务未提交就写向量库」产生孤儿数据 */
+    private void afterCommit(Runnable action) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    action.run();
+                }
+            });
+        } else {
+            action.run();
+        }
+    }
+
+    /** 把标签 id 列表解析为标签名列表（入库用；标签已删除或不存在时自动跳过，去重） */
+    private List<String> resolveTagNames(List<Long> tagIds) {
+        if (tagIds == null || tagIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return tagMapper.selectBatchIds(tagIds).stream()
+                .map(Tag::getName)
+                .distinct()
+                .toList();
     }
 
     /** 查询单条日志的标签列表（用于详情） */

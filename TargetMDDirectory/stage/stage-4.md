@@ -114,7 +114,7 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 1. 日志入库 `POST /api/ai/knowledge/ingest-log`（写日志库 `dev_log_knowledge`）
    - 请求：`{ "log_id": 1, "title": "...", "content": "...", "log_type": "学习", "tags": ["java"], "timestamp": 1750000000 }`（`timestamp` 为 epoch 秒，Java 侧把 `create_time` 转换后传入）
    - 逻辑：`title + content` 拼接 → 分块 → Embedding → 写日志库（metadata 如上）→ `get_retriever().refresh_bm25()`（刷新日志库 BM25）
-   - 幂等：先按 `source_id=logId` 删除旧块再写，编辑日志重复入库不产生脏数据
+   - 幂等：先 upsert 新块（同 id 覆盖、新 id 新增），再删「旧 id − 新 id」残留块；编辑日志重复入库不产生脏数据
    - 响应：`{ "chunk_count": 5 }`
 
 2. 删除 `DELETE /api/ai/knowledge/{source_type}/{source_id}`
@@ -168,7 +168,7 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 1. 文档解析入库 `POST /api/ai/knowledge/ingest-file`（写文档库 `knowledge_doc`）
    - 请求：`{ "doc_id": 5, "file_path": "D:/…/upload/2026/09/28/xxx.pdf", "file_type": "pdf", "category": "后端" }`（`file_path` 为**绝对路径**：Java 侧把 `FileStorageProperties.baseDir` 解析出的绝对路径与相对文件名拼接后传入，Python 侧直接读、不做路径拼接）
    - 逻辑：读取物理文件（绝对路径）→ 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库（metadata 如上）→ `get_doc_retriever().refresh_bm25()`（刷新文档库 BM25）
-   - 幂等：先删旧块再写
+   - 幂等：先 upsert 新块，再删「旧 id − 新 id」残留块
    - 文件不存在 / 解析失败：返回错误信息（不抛 500），Java 据此回写 `FAILED + errMsg`
    - 响应：`{ "chunk_count": 12 }`
    - 依赖：pdf/docx 解析库（pypdf / python-docx 等）写入 requirements.txt（遵守 CLAUDE.md 第 7 条）
