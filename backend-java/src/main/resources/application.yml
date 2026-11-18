@@ -42,7 +42,7 @@ ai-service:
   # 而 Python uvicorn 默认只监听 IPv4 0.0.0.0，导致 Java WebClient 连接失败（503）。
   base-url: http://127.0.0.1:8000
   connect-timeout-ms: 3000          # 建连超时（毫秒）
-  read-timeout-ms: 60000            # 读超时（毫秒，非流式 LLM 生成可能较慢）
+  read-timeout-ms: 120000           # 读超时（毫秒，覆盖文档解析首次加载模型 + 大 PDF 解析，与 FileIngestClient block(120s) 对齐）
   max-response-bytes: 16777216      # 最大响应字节（16MB，避免 SSE 大响应被截断）
   pool:
     max-connections: 200            # Reactor Netty 连接池最大连接数

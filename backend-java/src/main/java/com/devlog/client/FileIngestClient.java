@@ -23,7 +23,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class FileIngestClient {
 
-    /** 单次解析入库的等待上限；实际受 WebClient 读超时（默认 60s）约束 */
+    /** 单次解析入库的等待上限；与 ai-service.read-timeout-ms（120s）对齐，覆盖首次加载 Embedding 模型 + 大文档解析 */
     private static final Duration TIMEOUT = Duration.ofSeconds(120);
 
     private final AiServiceClient aiServiceClient;
