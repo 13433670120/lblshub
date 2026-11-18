@@ -3,7 +3,6 @@ package com.devlog.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.devlog.client.LogIngestClient;
 import com.devlog.common.ResultCode;
 import com.devlog.dto.DevLogQueryDTO;
 import com.devlog.dto.DevLogSaveDTO;
@@ -42,7 +41,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
 
     private final DevLogTagMapper devLogTagMapper;
     private final TagMapper tagMapper;
-    private final LogIngestClient logIngestClient;
+    private final KnowledgeIngestAsyncService knowledgeIngestAsyncService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -86,7 +85,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         // 同步逻辑删除该日志的标签关联，避免残留
         devLogTagMapper.delete(new LambdaQueryWrapper<DevLogTag>().eq(DevLogTag::getLogId, log.getId()));
         Long logId = log.getId();
-        afterCommit(() -> logIngestClient.deleteLog(logId));
+        afterCommit(() -> knowledgeIngestAsyncService.deleteLogAsync(logId));
     }
 
     @Override
@@ -151,7 +150,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         }
     }
 
-    /** 日志入库：事务内固化解参 -> 事务提交后再同步调 Python ingest-log；失败仅告警（LogIngestClient 内部捕获） */
+    /** 日志入库：事务内固化解参 -> 事务提交后再异步调 Python ingest-log；失败仅告警（LogIngestClient 内部捕获） */
     private void scheduleLogSync(DevLog log, List<Long> tagIds) {
         List<String> tagNames = resolveTagNames(tagIds);
         long timestamp = log.getCreateTime() == null
@@ -161,7 +160,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         String title = log.getTitle();
         String content = log.getContent();
         String type = log.getType();
-        afterCommit(() -> logIngestClient.ingestLog(logId, title, content, type, tagNames, timestamp));
+        afterCommit(() -> knowledgeIngestAsyncService.ingestLogAsync(logId, title, content, type, tagNames, timestamp));
     }
 
     /** 事务提交后执行；无活跃事务时立即执行（兜底）。避免「事务未提交就写向量库」产生孤儿数据 */

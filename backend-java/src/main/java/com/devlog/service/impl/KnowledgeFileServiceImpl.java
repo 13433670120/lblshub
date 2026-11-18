@@ -26,6 +26,7 @@ import org.springframework.util.StringUtils;
 public class KnowledgeFileServiceImpl extends ServiceImpl<KnowledgeFileMapper, KnowledgeFile> implements KnowledgeFileService {
 
     private final LocalFileStorageService localFileStorageService;
+    private final KnowledgeIngestAsyncService knowledgeIngestAsyncService;
 
     @Override
     public KnowledgeFileVO create(Long userId, KnowledgeFileCreateDTO dto) {
@@ -67,6 +68,8 @@ public class KnowledgeFileServiceImpl extends ServiceImpl<KnowledgeFileMapper, K
         // 先逻辑删库（source of truth），再尽力删除本地物理文件；本地删除失败仅告警不阻断
         removeById(file.getId());
         localFileStorageService.deleteByRelativePath(filePath);
+        // 异步清理向量库文档库分块（file 分支，失败仅告警不阻断）
+        knowledgeIngestAsyncService.deleteFileAsync(file.getId());
     }
 
     @Override

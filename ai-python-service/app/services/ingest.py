@@ -1,16 +1,19 @@
-"""知识库入库 / 删除服务（阶段四第 2 轮 B）。
+"""知识库入库 / 删除服务（阶段四第 2 轮 B / C）。
 
 职责：
 - 日志入库：``title + content`` 拼接 -> 分块 -> Embedding -> 写日志库 ``dev_log_knowledge``
   （多标签按标签冗余）-> 刷新日志库 BM25。
+- 文档解析入库：读取物理文件（绝对路径）-> 按 file_type（pdf/docx/md/txt）解析文本
+  -> 分块 -> Embedding -> 写文档库 ``knowledge_doc`` -> 刷新文档库 BM25。
 - 删除：按 ``source_id`` 精确清理对应 collection，并刷新对应 retriever 的 BM25。
 
-纯业务函数 + 框架无关，供 routers 层直接调用。重依赖（torch / chromadb / 模型）延迟导入，
-避免 app 启动时拉起重依赖（与 summary / knowledge_qa 的约定一致）。
+纯业务函数 + 框架无关，供 routers 层直接调用。重依赖（torch / chromadb / 模型 / pdf / docx 解析库）
+延迟导入，避免 app 启动时拉起重依赖（与 summary / knowledge_qa 的约定一致）。
 """
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +92,113 @@ def ingest_log(
 
     get_retriever().refresh_bm25()
     logger.info("日志 %s 入库完成，写入分块 %d（标签 %s）", log_id, len(ids), tag_list)
+    return len(ids)
+
+
+def _read_text(path: Path) -> str:
+    """按常见编码读取纯文本（md / txt），依次尝试 utf-8 / gb18030，失败按 utf-8 容错读取。"""
+    data = path.read_bytes()
+    for enc in ("utf-8-sig", "utf-8", "gb18030"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
+
+
+def _extract_pdf(path: Path) -> str:
+    """用 pypdf 提取 PDF 文本（每页一段，空页跳过）。"""
+    from pypdf import PdfReader
+
+    reader = PdfReader(str(path))
+    return "\n".join((page.extract_text() or "") for page in reader.pages).strip()
+
+
+def _extract_docx(path: Path) -> str:
+    """用 python-docx 提取 docx 段落文本。"""
+    from docx import Document
+
+    doc = Document(str(path))
+    return "\n".join(p.text for p in doc.paragraphs).strip()
+
+
+def _extract_text(file_path: str, file_type: str) -> str:
+    """按文件类型解析物理文件为纯文本。
+
+    文件不存在 / 解析失败 / 解析后无内容均抛 ``ValueError``（路由层转 400），不抛 500（待办 #4）。
+    """
+    path = Path(file_path)
+    if not path.exists() or not path.is_file():
+        raise ValueError(f"文件不存在：{file_path}")
+    try:
+        if file_type == "pdf":
+            text = _extract_pdf(path)
+        elif file_type == "docx":
+            text = _extract_docx(path)
+        else:
+            text = _read_text(path)
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 解析库异常统一转 ValueError，供上层回写 FAILED
+        raise ValueError(f"文件解析失败（{file_type}）：{exc}") from exc
+
+    if not text.strip():
+        raise ValueError("文档解析后无内容，无法入库")
+    return text
+
+
+def ingest_file(
+    doc_id: int,
+    file_path: str,
+    file_type: str,
+    category: str | None,
+    timestamp: int,
+) -> int:
+    """把一份上传文档写入文档库 ``knowledge_doc``，返回实际写入的分块数。
+
+    - 读取物理文件（绝对路径）-> 按 file_type 解析文本 -> 分块 -> Embedding -> 写文档库。
+    - 分块 id：``file-{docId}-chunk{j}``（j 为分块序号，0 起），单文档无标签冗余问题。
+    - 幂等：先 upsert 新块（同 id 覆盖、新 id 新增），再删除「旧 id 中不属于新 id」的残留块。
+    - 文件不存在 / 解析失败抛 ``ValueError``（调用方转 400），不抛 500（待办 #4）。
+    - 写入后刷新文档库 BM25（待办 #6）。
+    """
+    from app.core.embedding import get_embedding_client
+    from app.retrieval.chunking import get_chunker
+    from app.retrieval.retriever import get_doc_retriever
+    from app.retrieval.vector_store import (
+        FIELD_CATEGORY,
+        FIELD_TIMESTAMP,
+        get_doc_vector_store,
+    )
+
+    text = _extract_text(file_path, file_type)
+    chunks = get_chunker().split_text(text)
+
+    store = get_doc_vector_store()
+
+    ids = [f"file-{doc_id}-chunk{j}" for j in range(len(chunks))]
+    metadatas = [
+        {
+            SOURCE_ID: doc_id,
+            FIELD_CATEGORY: category or "",
+            FIELD_TIMESTAMP: timestamp,
+        }
+        for _ in chunks
+    ]
+
+    embeddings = get_embedding_client().embed_documents(chunks)
+
+    # 先写新块（upsert：同 id 覆盖、新 id 新增），失败时旧块仍保留
+    store.upsert(ids=ids, documents=chunks, embeddings=embeddings, metadatas=metadatas)
+
+    # 再清理「旧 id 中不属于新 id」的残留块（分块数减少导致的旧块）
+    new_id_set = set(ids)
+    stale_ids = [d["id"] for d in store.get_all(where={SOURCE_ID: doc_id}) if d["id"] not in new_id_set]
+    if stale_ids:
+        store.delete(ids=stale_ids)
+
+    get_doc_retriever().refresh_bm25()
+    logger.info("文档 %s 入库完成，写入分块 %d", doc_id, len(ids))
     return len(ids)
 
 

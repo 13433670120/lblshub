@@ -382,7 +382,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 { "code": 200, "message": "操作成功", "data": { "chunk_count": 5 } }
 ```
 
-- 幂等：按 `source_id=logId` 先删旧块再写，编辑日志重复入库不产生脏数据
+- 幂等：先 upsert 新块（同 id 覆盖、新 id 新增），再删「旧 id 中不属于新 id」的残留块，编辑日志重复入库不产生脏数据
 - 入库 / 删除后内部调用 `retriever.refresh_bm25()`，避免「向量库已更新、BM25 召回陈旧」
 
 ### 8.2 文档解析入库（写文档库 `knowledge_doc`）
@@ -394,14 +394,17 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 ```json
 {
   "doc_id": 5,
-  "file_path": "2026/09/28/3f2c8a1b9d0e4f5a6b7c8d9e0f1a2b3c.pdf",
+  "file_path": "D:/devlog/upload/2026/09/28/3f2c8a1b9d0e4f5a6b7c8d9e0f1a2b3c.pdf",
   "file_type": "pdf",
-  "category": "后端"
+  "category": "后端",
+  "timestamp": 1750000000
 }
 ```
 
+- `file_path`：物理文件**绝对路径**（Java 侧把 `baseDir` 解析出的绝对路径与相对文件名拼接后传入，Python 侧直接读、不做路径拼接）
+- `timestamp`：上传时间戳（epoch 秒），写入 metadata 供知识库问答按时间过滤
 - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库 `knowledge_doc` → `refresh_bm25()`
-- 幂等：按 `source_id=docId` 先删旧块再写
+- 幂等：先 upsert 新块，再删「旧 id 中不属于新 id」的残留块
 
 **响应**
 

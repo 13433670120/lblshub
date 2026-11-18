@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.UUID;
@@ -34,6 +35,7 @@ public class FileServiceImpl implements FileService {
     private final KnowledgeFileMapper knowledgeFileMapper;
     private final FileStorageProperties fileStorageProperties;
     private final LocalFileStorageService localFileStorageService;
+    private final KnowledgeIngestAsyncService knowledgeIngestAsyncService;
 
     @Override
     public KnowledgeFileVO upload(Long userId, MultipartFile file, String category) {
@@ -83,6 +85,8 @@ public class FileServiceImpl implements FileService {
         entity.setChunkCount(0);
         entity.setCategory(StringUtils.hasText(category) ? category.trim() : null);
         knowledgeFileMapper.insert(entity);
+        // 落库后异步触发 Python 文档解析入库（PENDING → PARSING → DONE/FAILED，不阻塞上传接口）
+        triggerIngestAsync(entity);
         return KnowledgeFileVO.from(entity);
     }
 
@@ -92,6 +96,18 @@ public class FileServiceImpl implements FileService {
         // 先逻辑删除数据库记录，再尽力删除本地文件；本地删除失败仅告警，不阻断
         knowledgeFileMapper.deleteById(entity.getId());
         localFileStorageService.deleteByRelativePath(entity.getFilePath());
+        // 异步清理向量库文档库分块（file 分支，失败仅告警不阻断）
+        knowledgeIngestAsyncService.deleteFileAsync(entity.getId());
+    }
+
+    /** 组装绝对路径 + 上传时间戳，异步触发文档解析入库（时间戳写入 metadata 供按时间过滤） */
+    private void triggerIngestAsync(KnowledgeFile entity) {
+        String absolutePath = localFileStorageService.resolveAbsolutePath(entity.getFilePath());
+        long timestamp = entity.getCreateTime() == null
+                ? System.currentTimeMillis() / 1000
+                : entity.getCreateTime().atZone(ZoneId.systemDefault()).toEpochSecond();
+        knowledgeIngestAsyncService.ingestFileAsync(
+                entity.getId(), absolutePath, entity.getFileType(), entity.getCategory(), timestamp);
     }
 
     /** 校验文件记录归属当前用户，返回文件记录 */

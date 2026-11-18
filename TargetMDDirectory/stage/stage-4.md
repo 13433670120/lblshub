@@ -124,7 +124,7 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 
 ### Java 侧触发
 
-1. 日志入库：`DevLog` 新增 / 编辑 / 删除时同步调用 Python `ingest-log` / `delete`；**失败仅告警不阻断日志 CRUD**（AI 服务不可用时日志仍可正常增删改查，向量库一致性靠后续「重建索引」兜底）
+1. 日志入库：`DevLog` 新增 / 编辑 / 删除时一并触发（异步）Python `ingest-log` / `delete`；**失败仅告警不阻断日志 CRUD**（AI 服务不可用时日志仍可正常增删改查，向量库一致性靠后续「重建索引」兜底）
 
 要求：
 
@@ -176,7 +176,7 @@ WebClient 底座 → AI 网关接口 + 5 条链路转发 → 知识库入库（�
 ### Java 侧触发与状态回写
 
 1. 文件解析：`FileServiceImpl.upload` 落库后异步触发 Python `ingest-file`（异步，避免上传接口被重解析拖慢）
-2. 文件删除：`/api/file/{id}` 与 `/api/knowledge-file/{id}` 删除时同步调用 Python `delete`（清向量库对应块）
+2. 文件删除：`/api/file/{id}` 与 `/api/knowledge-file/{id}` 删除时一并触发（异步，失败仅告警不阻断）Python `delete`（清向量库对应块）
 
 要求：
 

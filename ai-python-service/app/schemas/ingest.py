@@ -1,11 +1,12 @@
-"""知识库入库 / 删除接口的请求 / 响应模型（阶段四第 2 轮 B）。
+"""知识库入库 / 删除接口的请求 / 响应模型（阶段四第 2 轮 B / C）。
 
 - ``LogIngestRequest``：日志入库请求（写日志库 ``dev_log_knowledge``）。
+- ``FileIngestRequest``：文档解析入库请求（写文档库 ``knowledge_doc``）。
 - ``IngestResponse``：入库响应（返回实际写入的分块数）。
 """
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -22,6 +23,21 @@ class LogIngestRequest(BaseModel):
     log_type: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)] = Field(default="", description="日志类型：学习/开发/问题", example="开发")
     tags: list[str] = Field(default_factory=list, description="标签名列表（多标签按标签冗余入库）", example=["java", "springboot"])
     timestamp: int = Field(..., description="创建时间戳（epoch 秒）", example=1750000000)
+
+
+class FileIngestRequest(BaseModel):
+    """文档解析入库请求（写文档库 ``knowledge_doc``）。
+
+    - ``doc_id`` 即删除定位字段 ``source_id``。
+    - ``file_path`` 为**绝对路径**（Java 侧把 baseDir 解析出的绝对路径与相对文件名拼接后传入，Python 侧直接读、不做路径拼接）。
+    - ``timestamp`` 为 epoch 秒（上传时间，Java 侧把 create_time 转换后传入），写入 metadata 供知识库问答按时间过滤。
+    """
+
+    doc_id: int = Field(..., description="业务库 knowledge_file 主键（删除定位字段 source_id）", example=5)
+    file_path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(..., description="物理文件绝对路径", example="D:/devlog/upload/2026/09/28/3f2c8a1b.pdf")
+    file_type: Literal["pdf", "docx", "md", "txt"] = Field(..., description="文件类型（扩展名）", example="pdf")
+    category: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=64)] = Field(default=None, description="文档分类（可选）", example="后端")
+    timestamp: int = Field(..., description="上传时间戳（epoch 秒）", example=1750000000)
 
 
 class IngestResponse(BaseModel):

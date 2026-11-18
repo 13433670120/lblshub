@@ -41,7 +41,7 @@ from app.schemas.chat import (
     SummaryResponse,
 )
 from app.schemas.common import Result
-from app.schemas.ingest import IngestResponse, LogIngestRequest
+from app.schemas.ingest import FileIngestRequest, IngestResponse, LogIngestRequest
 from app.services import api_doc, code_analysis, error_archive, ingest, knowledge_qa, log_generate, summary
 from app.utils import tracing
 from app.workflow import graph as chat_graph
@@ -251,13 +251,26 @@ def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
 
 
 # ---------------------------------------------------------------------------
-# 知识库入库 / 删除（阶段四第 2 轮 B）：日志入库 + 通用删除
+# 知识库入库 / 删除（阶段四第 2 轮 B / C）：日志入库 + 文档解析入库 + 通用删除
 # ---------------------------------------------------------------------------
 @router.post("/knowledge/ingest-log", response_model=Result[IngestResponse])
 def ingest_log_endpoint(req: LogIngestRequest) -> Result[IngestResponse]:
     chunk_count = ingest.ingest_log(
         req.log_id, req.title, req.content, req.log_type, req.tags, req.timestamp,
     )
+    return Result.ok(IngestResponse(chunk_count=chunk_count))
+
+
+@router.post("/knowledge/ingest-file", response_model=Result[IngestResponse])
+def ingest_file_endpoint(req: FileIngestRequest) -> Result[IngestResponse]:
+    try:
+        chunk_count = ingest.ingest_file(
+            req.doc_id, req.file_path, req.file_type, req.category, req.timestamp,
+        )
+    except ValueError as exc:
+        # 文件不存在 / 解析失败 / 无内容 -> HTTP 400 + 统一 Result（不抛 500），
+        # Java 据此回写 knowledge_file 的 FAILED + errMsg（待办 #4）
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Result.ok(IngestResponse(chunk_count=chunk_count))
 
 
