@@ -38,7 +38,9 @@ file:
 
 # AI 服务（Python 微服务）调用配置（阶段四跨服务联调，非敏感，可提交）
 ai-service:
-  base-url: http://localhost:8000
+  # 用 127.0.0.1 而非 localhost：Windows 下 localhost 会优先解析成 IPv6 ::1，
+  # 而 Python uvicorn 默认只监听 IPv4 0.0.0.0，导致 Java WebClient 连接失败（503）。
+  base-url: http://127.0.0.1:8000
   connect-timeout-ms: 3000          # 建连超时（毫秒）
   read-timeout-ms: 60000            # 读超时（毫秒，非流式 LLM 生成可能较慢）
   max-response-bytes: 16777216      # 最大响应字节（16MB，避免 SSE 大响应被截断）
