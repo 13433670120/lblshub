@@ -6,6 +6,7 @@ import com.devlog.dto.AiChatRecordCreateDTO;
 import com.devlog.dto.AiChatRequestDTO;
 import com.devlog.exception.BusinessException;
 import com.devlog.service.AiChatRecordService;
+import com.devlog.service.AiChatStreamService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +21,7 @@ import reactor.core.scheduler.Schedulers;
 import java.util.Map;
 
 /**
- * AI 对话 SSE 流式透传服务（阶段四第 3 轮）。
+ * {@link AiChatStreamService} 实现（阶段四第 3 轮）。
  * <p>
  * 职责：消费 Python 的 SSE 流 → 逐事件透传给调用方 → 流正常结束后把完整 answer 落库。
  * <ul>
@@ -40,13 +41,13 @@ import java.util.Map;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class AiChatStreamService {
+public class AiChatStreamServiceImpl implements AiChatStreamService {
 
     private final AiServiceClient aiServiceClient;
     private final AiChatRecordService aiChatRecordService;
     private final ObjectMapper objectMapper;
 
-    /** 流式透传主入口：消费 Python SSE → 透传 + 累加 → 流结束旁路落库。 */
+    @Override
     public Flux<ServerSentEvent<String>> stream(AiChatRequestDTO dto, Long userId) {
         Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto);
         String query = AiChatRequestMapper.resolveQuery(dto);

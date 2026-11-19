@@ -7,7 +7,7 @@ import com.devlog.common.SecurityUtils;
 import com.devlog.config.Knife4jConfig;
 import com.devlog.dto.AiChatRequestDTO;
 import com.devlog.dto.CodeArchiveDTO;
-import com.devlog.service.impl.AiChatStreamService;
+import com.devlog.service.AiChatStreamService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
