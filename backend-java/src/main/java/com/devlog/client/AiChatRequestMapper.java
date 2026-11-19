@@ -52,7 +52,7 @@ public final class AiChatRequestMapper {
     }
 
     /** 收敛主输入到 query：query 优先，其次 code（code_analysis/api_doc），最后 description（log_generate）；全空返回空串。 */
-    static String resolveQuery(AiChatRequestDTO dto) {
+    public static String resolveQuery(AiChatRequestDTO dto) {
         String query = blankToNull(dto.getQuery());
         if (query != null) {
             return query;

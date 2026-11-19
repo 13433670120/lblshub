@@ -24,7 +24,7 @@ public class AiChatRecordCreateDTO {
     @Schema(description = "AI 回答（流式场景可先空，后续回写）", example = "配置多数据源需要...")
     private String answer;
 
-    @Schema(description = "对话类型：知识问答/复盘总结/日志生成/代码分析/接口文档", example = "知识问答")
+    @Schema(description = "对话类型（英文枚举）：knowledge_qa/summary/log_generate/code_analysis/api_doc", example = "knowledge_qa")
     @NotBlank(message = "对话类型不能为空")
     @Size(max = 32, message = "对话类型长度不能超过 32")
     private String chatType;

@@ -6,15 +6,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
+import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -69,6 +74,26 @@ public class AiServiceClient {
                 .retrieve()
                 .onStatus(HttpStatusCode::isError, this::translateHttpError)
                 .bodyToMono(JsonNode.class)
+                .onErrorMap(this::isTransportError, this::translateTransportError);
+    }
+
+    /** 通用 POST（SSE 流式）：以 {@link Flux} 逐块消费 Python 的 {@code text/event-stream} 响应。
+     *  <p>
+     *  与 {@link #post(String, Object)} 相同的错误转换口径：HTTP 4xx/5xx 转 BusinessException（取 Python
+     *  Result.message），连接失败 / 超时转 BusinessException(AI_SERVICE_UNAVAILABLE)。流式响应里 Python 侧的
+     *  业务错误以 {@code error} 事件下发（非异常），由上层透传；此处只负责传输层与 HTTP 层错误。
+     *  <p>
+     *  说明：读超时沿用全局 {@code responseTimeout}（当前 120s）。SSE 流式总时长受 Python 侧 LLM 超时（60s）约束，
+     *  120s 足够覆盖「意图分类 + 检索 + 60s 流式生成」，无需单独放宽；若未来上调 LLM 超时需同步评估。
+     */
+    public Flux<ServerSentEvent<String>> streamChat(Map<String, Object> body) {
+        return aiWebClient.post()
+                .uri("/api/ai/chat/stream")
+                .accept(MediaType.TEXT_EVENT_STREAM)
+                .bodyValue(body)
+                .retrieve()
+                .onStatus(HttpStatusCode::isError, this::translateHttpError)
+                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {})
                 .onErrorMap(this::isTransportError, this::translateTransportError);
     }
 

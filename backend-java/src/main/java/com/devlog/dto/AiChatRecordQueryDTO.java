@@ -19,6 +19,6 @@ public class AiChatRecordQueryDTO {
     @Schema(description = "会话 id 筛选（可空）", example = "1")
     private Long sessionId;
 
-    @Schema(description = "对话类型筛选（可空）", example = "知识问答")
+    @Schema(description = "对话类型筛选（英文枚举，可空）", example = "knowledge_qa")
     private String chatType;
 }

@@ -27,7 +27,7 @@ public class AiChatRecord extends BaseEntity {
     /** AI 回答 */
     private String answer;
 
-    /** 对话类型（阶段三意图路由：知识问答/复盘总结/日志生成/代码分析/接口文档） */
+    /** 对话类型（落库统一为英文枚举值，与 Python ChatType 一致：knowledge_qa/summary/log_generate/code_analysis/api_doc） */
     private String chatType;
 
     /** 引用的知识库文档 id（可空） */

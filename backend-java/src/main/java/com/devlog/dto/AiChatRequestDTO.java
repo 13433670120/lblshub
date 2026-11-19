@@ -16,7 +16,7 @@ import java.util.List;
  *   <li>{@code chatType}：显式指定链路直连；不传/传空走 Python 的 LLM 意图分类。</li>
  *   <li>{@code query/code/description}：三选一收敛到 query（待办 #11）——
  *     code_analysis/api_doc 用 {@code code}，log_generate 用 {@code description}。</li>
- *   <li>{@code sessionId}：阶段四第 4 轮落库使用，本轮纯转发暂不处理。</li>
+ *   <li>{@code sessionId}：流式对话落库使用（阶段四第 3 轮），非流式纯转发暂不使用。</li>
  * </ul>
  */
 @Data
@@ -44,7 +44,7 @@ public class AiChatRequestDTO {
     @Size(max = 2000, message = "description 长度不能超过 2000")
     private String description;
 
-    @Schema(description = "所属会话 id（阶段四第 4 轮落库使用，本轮纯转发暂不处理）", example = "1")
+    @Schema(description = "所属会话 id（流式对话落库使用；非流式纯转发暂不使用，可空）", example = "1")
     private Long sessionId;
 
     @Schema(description = "复盘周期：week 周 / month 月（summary 使用，不传默认 week）", example = "week")
