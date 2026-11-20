@@ -2,10 +2,9 @@ package com.devlog.service.impl;
 
 import com.devlog.client.AiChatRequestMapper;
 import com.devlog.client.AiServiceClient;
-import com.devlog.dto.AiChatRecordCreateDTO;
+import com.devlog.common.TraceIdUtil;
 import com.devlog.dto.AiChatRequestDTO;
 import com.devlog.exception.BusinessException;
-import com.devlog.service.AiChatRecordService;
 import com.devlog.service.AiChatStreamService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -14,25 +13,24 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 import reactor.core.publisher.SignalType;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.Map;
 
 /**
- * {@link AiChatStreamService} 实现（阶段四第 3 轮）。
+ * {@link AiChatStreamService} 实现（阶段四第 3 轮 + 第 4 轮）。
  * <p>
- * 职责：消费 Python 的 SSE 流 → 逐事件透传给调用方 → 流正常结束后把完整 answer 落库。
+ * 职责：消费 Python 的 SSE 流 → 逐事件透传给调用方 → 流正常结束后把完整 answer 旁路落库。
  * <ul>
  *   <li><b>全程响应式</b>：返回 {@link Flux}&lt;{@link ServerSentEvent}&gt;，逐块透传，不先把内容聚合成完整字符串。</li>
- *   <li><b>累加与透传并行</b>：{@code delta} 事件既透传又累加 answer；{@code trace} 事件捕获实际 chatType / traceId
- *       （chatType 用于落库，traceId 供后续轮次与可观测）；其余事件（meta/related_errors/citations/done）原样透传。</li>
- *   <li><b>流结束落库</b>：{@code doFinally} 在 {@code ON_COMPLETE} 时把 answer 写入 {@code ai_chat_record}，
- *       走 boundedElastic 线程旁路执行，不阻塞响应流；仅当请求携带 sessionId 才落库（表 session_id NOT NULL），
- *       无 sessionId 则只流式返回并告警。</li>
- *   <li><b>中断处理</b>：调用方断开时 Spring 取消 Flux 订阅，自动向上游 WebClient/Netty 传播取消；
- *       {@code doOnCancel} 仅记录日志便于观测。</li>
+ *   <li><b>累加与透传并行</b>：{@code delta} 事件既透传又累加 answer；{@code trace} 事件捕获完整 traceInfo 与
+ *       chatType；{@code citations} 事件捕获首个 {@code source_id} 作为 docId（仅 knowledge_qa 落库）；
+ *       其余事件（meta/related_errors/citations/done）原样透传。</li>
+ *   <li><b>traceId 贯穿</b>（第 4 轮）：Java 生成唯一 traceId，经 {@code X-Trace-Id} 请求头传给 Python，
+ *       Python 复用并在 {@code trace} 事件回传；落库时以 Java 生成的 traceId 为准（即使 Python 未回传也能落）。</li>
+ *   <li><b>流结束落库</b>：{@code doFinally} 在 {@code ON_COMPLETE} 时把完整记录（sessionId/query/answer/chatType/
+ *       docId/traceId/traceInfo）交给 {@link AiChatRecordPersistService} 旁路落库；无 sessionId 只流式返回。</li>
+ *   <li><b>中断处理</b>：调用方断开时 Spring 取消 Flux 订阅，自动向上游传播取消；{@code doOnCancel} 仅记日志。</li>
  *   <li><b>异常不静默断开</b>：上游 Java 层异常（连接失败/超时/HTTP 错误）经 {@code onErrorResume} 转成一条
  *       {@code error} SSE 事件发给调用方，而非直接断流。</li>
  * </ul>
@@ -44,7 +42,7 @@ import java.util.Map;
 public class AiChatStreamServiceImpl implements AiChatStreamService {
 
     private final AiServiceClient aiServiceClient;
-    private final AiChatRecordService aiChatRecordService;
+    private final AiChatRecordPersistService aiChatRecordPersistService;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -54,22 +52,24 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
         Long sessionId = dto.getSessionId();
         // chatType 已由 DTO @Pattern 英文枚举白名单约束；buildChatBody 只做 blankToNull 归一，缺省时落库回退用
         String requestedChatType = (String) body.get("chat_type");
+        String traceId = TraceIdUtil.generate();
 
         StreamState state = new StreamState();
+        state.traceId = traceId;
 
-        return aiServiceClient.streamChat(body)
+        return aiServiceClient.streamChat(body, traceId)
                 .doOnNext(event -> accumulate(event, state))
                 .onErrorResume(e -> {
                     // Java 层异常（连接失败/超时/HTTP 4xx/5xx）：标记失败跳过落库，并下发 error 事件给调用方
                     state.errorSeen = true;
-                    log.warn("AI 流式调用失败，traceId={}：{}", state.traceId, e.getMessage());
+                    log.warn("AI 流式调用失败，traceId={}：{}", traceId, e.getMessage());
                     return Flux.just(errorEvent(friendlyMessage(e)));
                 })
-                .doOnCancel(() -> log.info("调用方断开连接，取消 AI 上游流，traceId={}", state.traceId))
+                .doOnCancel(() -> log.info("调用方断开连接，取消 AI 上游流，traceId={}", traceId))
                 .doFinally(signal -> saveIfComplete(signal, state, userId, sessionId, query, requestedChatType));
     }
 
-    /** 处理单个 SSE 事件：delta 累加 answer，trace 捕获 chatType/traceId，error 标记失败；其余原样透传。 */
+    /** 处理单个 SSE 事件：delta 累加 answer，trace 捕获 traceInfo/chatType，citations 捕获 docId，error 标记失败。 */
     private void accumulate(ServerSentEvent<String> event, StreamState state) {
         String eventName = event.event();
         String data = event.data();
@@ -80,6 +80,8 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
             }
         } else if ("trace".equals(eventName)) {
             captureTrace(data, state);
+        } else if ("citations".equals(eventName)) {
+            captureCitations(data, state);
         } else if ("error".equals(eventName)) {
             // Python 侧业务错误以 error 事件下发（流仍正常结束），标记跳过落库
             state.errorSeen = true;
@@ -98,21 +100,41 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
         }
     }
 
-    /** 从 trace 事件 data（完整 traceInfo JSON）捕获实际 chatType 与 traceId。 */
+    /** 从 trace 事件 data（完整 traceInfo JSON）保存原始 JSON 作为 traceInfo 落库，并捕获实际 chatType。 */
     private void captureTrace(String data, StreamState state) {
+        state.traceInfo = data;
         try {
             JsonNode node = objectMapper.readTree(data);
             JsonNode chatType = node.get("chat_type");
-            JsonNode traceId = node.get("trace_id");
-            if (chatType != null && chatType.isTextual()) {
+            if (chatType != null && chatType.isTextual() && !chatType.asText().isBlank()) {
                 state.chatType = chatType.asText();
-            }
-            if (traceId != null && traceId.isTextual()) {
-                state.traceId = traceId.asText();
             }
         } catch (Exception e) {
             log.debug("解析 trace 事件失败：{}", data);
         }
+    }
+
+    /** 从 citations 事件 data（{@code [{..., metadata:{source_id}}] }）捕获首个 source_id 作为 docId。 */
+    private void captureCitations(String data, StreamState state) {
+        try {
+            JsonNode node = objectMapper.readTree(data);
+            if (node.isArray()) {
+                state.docId = extractFirstDocId(node);
+            }
+        } catch (Exception e) {
+            log.debug("解析 citations 事件失败：{}", data);
+        }
+    }
+
+    /** 从 citations JSON 数组里取首个数字型 {@code metadata.source_id}，取不到返回 null。 */
+    private Long extractFirstDocId(JsonNode citations) {
+        for (JsonNode citation : citations) {
+            JsonNode sourceId = citation.path("metadata").path("source_id");
+            if (sourceId.isNumber()) {
+                return sourceId.asLong();
+            }
+        }
+        return null;
     }
 
     /** 构造一条 error SSE 事件，data 为 {@code {"message":"..."}}（与 Python 侧事件约定对齐）。 */
@@ -135,36 +157,17 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
         return "AI 服务调用失败，请稍后再试";
     }
 
-    /** 流正常结束（且无 error 事件）时，旁路异步落库；无 sessionId 则跳过并告警。 */
+    /** 流正常结束（且无 error 事件）时，把完整记录交给旁路落库服务；无 sessionId 由其跳过并告警。 */
     private void saveIfComplete(SignalType signal, StreamState state, Long userId, Long sessionId,
                                 String query, String requestedChatType) {
         if (signal != SignalType.ON_COMPLETE || state.errorSeen) {
             return;
         }
-        if (sessionId == null) {
-            log.warn("AI 流式对话未携带 sessionId，跳过落库（仅返回流式内容）");
-            return;
-        }
         String chatType = state.chatType != null ? state.chatType : requestedChatType;
-        String answer = state.answer.toString();
-        // 旁路落库：boundedElastic 线程执行阻塞式 DB 写，不阻塞响应流；subscribe 即触发，失败已在 safeSave 内吞掉
-        Mono.fromRunnable(() -> safeSave(userId, sessionId, query, answer, chatType))
-                .subscribeOn(Schedulers.boundedElastic())
-                .subscribe();
-    }
-
-    /** 落库（在 boundedElastic 线程执行）：复用 create 走会话归属校验 + 会话标题自动填充，失败仅告警。 */
-    private void safeSave(Long userId, Long sessionId, String query, String answer, String chatType) {
-        try {
-            AiChatRecordCreateDTO record = new AiChatRecordCreateDTO();
-            record.setSessionId(sessionId);
-            record.setQuery(query == null ? "" : query);
-            record.setAnswer(answer);
-            record.setChatType(chatType);
-            aiChatRecordService.create(userId, record);
-        } catch (Exception e) {
-            log.warn("AI 流式对话落库失败（sessionId={}）：{}", sessionId, e.getMessage());
-        }
+        // docId 仅对 knowledge_qa（文档库问答）有意义；summary 的 citations 来自日志库，其 source_id 是日志 id
+        Long docId = "knowledge_qa".equals(chatType) ? state.docId : null;
+        aiChatRecordPersistService.saveAsync(
+                userId, sessionId, query, state.answer.toString(), chatType, docId, state.traceId, state.traceInfo);
     }
 
     /** 流式累加状态：一次请求一个实例，不跨请求共享。 */
@@ -173,8 +176,12 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
         final StringBuilder answer = new StringBuilder();
         /** 实际命中链路类型（来自 trace 事件，英文枚举值） */
         String chatType;
-        /** 全链路 traceId（来自 trace 事件，供后续轮次与可观测使用） */
+        /** 全链路 traceId（Java 生成，贯穿 Java→Python） */
         String traceId;
+        /** 完整 traceInfo JSON（来自 trace 事件，落库 trace_info 字段） */
+        String traceInfo;
+        /** 引用的知识库文档 id（来自 citations 首个 source_id，仅 knowledge_qa 落库） */
+        Long docId;
         /** 是否已出现 error（Python error 事件或 Java 层异常），true 时跳过落库 */
         boolean errorSeen;
     }
