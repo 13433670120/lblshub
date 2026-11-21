@@ -19,8 +19,9 @@ import java.time.Duration;
  * - 最大响应字节：默认 16MB，避免 SSE 大响应被截断。
  * <p>
  * 注意：readTimeoutMs 通过 HttpClient.responseTimeout 实现，作用于「整个响应」。
- * 阶段四第 3 轮 SSE 流式透传时，流式响应会长时间保持连接，需对该端点单独放宽/关闭
- * 此超时（或改用空闲超时），否则长流会被误杀——届时在流式封装里处理，不改此 Bean。
+ * 阶段四第 3 轮 SSE 流式透传复用了本 120s 超时（未单独放宽），第 5 轮评审确认安全：
+ * 120s > Python LLM 60s 超时 + 意图分类/检索开销（约 2 倍余量），长流不会被误杀；
+ * 未来若上调 Python LLM 超时，需同步评估本 readTimeoutMs 是否仍留有余量。
  */
 @Configuration
 public class WebClientConfig {

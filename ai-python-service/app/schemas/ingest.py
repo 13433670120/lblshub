@@ -44,3 +44,13 @@ class IngestResponse(BaseModel):
     """入库响应。"""
 
     chunk_count: int = Field(..., description="实际写入的分块数", example=5)
+
+
+class RebuildResponse(BaseModel):
+    """清空知识库（重建索引前置步骤）响应。
+
+    阶段四第 5 轮：Python 只负责「清空 + 刷新 BM25」，真正的全量重放由 Java
+    逐条调 ``ingest-log`` / ``ingest-file`` 完成，故这里只回清空的分块数。
+    """
+
+    deleted_count: int = Field(..., description="清空的分块数（清空前 collection 的 count）", example=20)

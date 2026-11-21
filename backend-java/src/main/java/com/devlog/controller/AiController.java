@@ -3,14 +3,18 @@ package com.devlog.controller;
 import com.devlog.client.AiChatRequestMapper;
 import com.devlog.client.AiServiceClient;
 import com.devlog.common.Result;
+import com.devlog.common.ResultCode;
 import com.devlog.common.SecurityUtils;
 import com.devlog.common.TraceHeaders;
 import com.devlog.common.TraceIdUtil;
 import com.devlog.config.Knife4jConfig;
 import com.devlog.dto.AiChatRequestDTO;
 import com.devlog.dto.CodeArchiveDTO;
+import com.devlog.exception.BusinessException;
 import com.devlog.service.AiChatStreamService;
 import com.devlog.service.impl.AiChatRecordPersistService;
+import com.devlog.service.impl.KnowledgeRebuildService;
+import com.devlog.vo.KnowledgeRebuildVO;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -21,6 +25,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -38,6 +43,7 @@ import reactor.core.publisher.Flux;
  *       逐块透传 + 流结束落库（第 4 轮补全 traceId/traceInfo/docId）。</li>
  *   <li>{@code POST /api/ai/code-analysis/archive}：代码分析确认归档（待办 #8）。</li>
  *   <li>{@code GET /api/ai/code-analysis/stats}：高频错误统计（待办 #8）。</li>
+ *   <li>{@code POST /api/ai/rebuild/{sourceType}}：重建知识库索引（第 5 轮自愈入口），委托 {@link KnowledgeRebuildService}。</li>
  * </ul>
  * <p>
  * 说明：同步入口返回 {@link Result}（对 {@link AiServiceClient} 返回的 Mono 调 {@code .block()}），
@@ -55,6 +61,7 @@ public class AiController {
     private final AiServiceClient aiServiceClient;
     private final AiChatStreamService aiChatStreamService;
     private final AiChatRecordPersistService aiChatRecordPersistService;
+    private final KnowledgeRebuildService knowledgeRebuildService;
 
     @Operation(summary = "AI 统一对话入口",
             description = "接收 chatType + query/参数，字段收敛后转发 Python POST /api/ai/chat，返回归一化结果。"
@@ -110,6 +117,22 @@ public class AiController {
     public Result<JsonNode> stats() {
         JsonNode resp = aiServiceClient.get("/api/ai/code-analysis/stats").block();
         return Result.success(resp == null ? null : resp.get("data"));
+    }
+
+    @Operation(summary = "重建知识库索引（自愈入口）",
+            description = "清空并全量重放对应知识库：log 重建日志库 dev_log_knowledge，"
+                    + " file 重建文档库 knowledge_doc。从业务库全量重放，修复 AI 服务不可用期间的漏增/漏改/漏删。"
+                    + " 同步执行，返回清空分块数与重放条数。")
+    @SecurityRequirement(name = Knife4jConfig.SECURITY_SCHEME_NAME)
+    @PostMapping("/rebuild/{sourceType}")
+    public Result<KnowledgeRebuildVO> rebuild(@PathVariable String sourceType) {
+        if (!"log".equals(sourceType) && !"file".equals(sourceType)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "sourceType 只能为 log 或 file");
+        }
+        KnowledgeRebuildVO vo = "log".equals(sourceType)
+                ? knowledgeRebuildService.rebuildLogLibrary()
+                : knowledgeRebuildService.rebuildFileLibrary();
+        return Result.success(vo);
     }
 
     /** 同步入口携带 sessionId 时旁路落库：从响应体取 answer/chatType/docId，从响应头取 traceInfo。 */

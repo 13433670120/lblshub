@@ -51,25 +51,38 @@ public class KnowledgeIngestAsyncService {
     /** 文档解析入库（异步）：PARSING → 调 Python → DONE/FAILED */
     @Async(AsyncConfig.AI_INGEST_EXECUTOR)
     public void ingestFileAsync(Long docId, String absolutePath, String fileType, String category, long timestamp) {
+        ingestFileSync(docId, absolutePath, fileType, category, timestamp);
+    }
+
+    /**
+     * 文档解析入库（同步核心）：PARSING → 调 Python → DONE/FAILED。
+     * <p>
+     * 从 {@link #ingestFileAsync} 拆出同步核心，供阶段四第 5 轮「重建索引」逐条重放文档时复用；
+     * 非 {@code @Async}，调用方（重建服务）直接同步执行。
+     * 返回是否入库成功（最终状态 DONE）；跳过 / FAILED 返回 false，供重建统计 succeededCount。
+     */
+    public boolean ingestFileSync(Long docId, String absolutePath, String fileType, String category, long timestamp) {
         // 上传后立即删除等场景：记录已逻辑删除则跳过，避免向向量库写入孤儿块
         if (knowledgeFileMapper.selectById(docId) == null) {
             log.info("文档 {} 已删除，跳过解析入库", docId);
-            return;
+            return false;
         }
         // 绝对路径解析失败（路径为空 / 越界）直接回写 FAILED，避免以 file_path=null 调 Python
         if (absolutePath == null || absolutePath.isBlank()) {
             log.warn("文档 {} 文件路径无效，跳过解析", docId);
             updateStatus(docId, KnowledgeFile.STATUS_FAILED, 0, "文件路径无效");
-            return;
+            return false;
         }
         updateStatus(docId, KnowledgeFile.STATUS_PARSING, 0, null);
         try {
             int chunkCount = fileIngestClient.ingestFile(docId, absolutePath, fileType, category, timestamp);
             updateStatus(docId, KnowledgeFile.STATUS_DONE, chunkCount, null);
+            return true;
         } catch (Exception e) {
             String errMsg = e.getMessage() == null || e.getMessage().isBlank() ? "文档解析失败" : e.getMessage();
             log.warn("文档 {} 解析入库失败：{}", docId, errMsg);
             updateStatus(docId, KnowledgeFile.STATUS_FAILED, 0, errMsg);
+            return false;
         }
     }
 

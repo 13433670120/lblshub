@@ -6,6 +6,8 @@
 - 文档解析入库：读取物理文件（绝对路径）-> 按 file_type（pdf/docx/md/txt）解析文本
   -> 分块 -> Embedding -> 写文档库 ``knowledge_doc`` -> 刷新文档库 BM25。
 - 删除：按 ``source_id`` 精确清理对应 collection，并刷新对应 retriever 的 BM25。
+- 清空（阶段四第 5 轮）：按 ``source_type`` 清空整个 collection，并刷新对应 retriever 的 BM25，
+  供 Java「重建索引」全量重放前清空旧数据。
 
 纯业务函数 + 框架无关，供 routers 层直接调用。重依赖（torch / chromadb / 模型 / pdf / docx 解析库）
 延迟导入，避免 app 启动时拉起重依赖（与 summary / knowledge_qa 的约定一致）。
@@ -220,3 +222,31 @@ def delete_by_source(source_type: str, source_id: int) -> None:
     else:
         raise ValueError(f"未知 source_type: {source_type}")
     logger.info("已删除 %s:%s 的知识库分块", source_type, source_id)
+
+
+def clear_source_type(source_type: str) -> int:
+    """清空指定知识库全部分块并刷新 BM25（阶段四第 5 轮重建索引的前置步骤）。
+
+    ``source_type`` ∈ {log, file}：log -> ``dev_log_knowledge``，file -> ``knowledge_doc``。
+    真正的「全量重放」由阶段四 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，
+    本函数只负责清空 + 刷新 BM25（待办 #12：文档库与日志库共用同一套重建入口）。
+
+    返回清空前的分块数（count）；空库返回 0（幂等）。
+    """
+    from app.retrieval.retriever import get_doc_retriever, get_retriever
+    from app.retrieval.vector_store import get_doc_vector_store, get_vector_store
+
+    if source_type == "log":
+        store = get_vector_store()
+        retriever = get_retriever()
+    elif source_type == "file":
+        store = get_doc_vector_store()
+        retriever = get_doc_retriever()
+    else:
+        raise ValueError(f"未知 source_type: {source_type}")
+
+    deleted = store.count()
+    store.reset()
+    retriever.refresh_bm25()
+    logger.info("已清空 %s 知识库，删除分块 %d", source_type, deleted)
+    return deleted

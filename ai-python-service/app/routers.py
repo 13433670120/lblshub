@@ -41,7 +41,7 @@ from app.schemas.chat import (
     SummaryResponse,
 )
 from app.schemas.common import Result
-from app.schemas.ingest import FileIngestRequest, IngestResponse, LogIngestRequest
+from app.schemas.ingest import FileIngestRequest, IngestResponse, LogIngestRequest, RebuildResponse
 from app.services import api_doc, code_analysis, error_archive, ingest, knowledge_qa, log_generate, summary
 from app.utils import tracing
 from app.workflow import graph as chat_graph
@@ -278,6 +278,17 @@ def ingest_file_endpoint(req: FileIngestRequest) -> Result[IngestResponse]:
 def delete_knowledge_endpoint(source_type: Literal["log", "file"], source_id: int) -> Result[None]:
     ingest.delete_by_source(source_type, source_id)
     return Result.ok(None)
+
+
+@router.post("/knowledge/rebuild/{source_type}", response_model=Result[RebuildResponse])
+def rebuild_knowledge_endpoint(source_type: Literal["log", "file"]) -> Result[RebuildResponse]:
+    """清空指定知识库并刷新 BM25（重建索引前置步骤，阶段四第 5 轮）。
+
+    真正的全量重放由 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，本接口只清空。
+    ``source_type`` ∈ {log, file}：log -> dev_log_knowledge，file -> knowledge_doc。
+    """
+    deleted = ingest.clear_source_type(source_type)
+    return Result.ok(RebuildResponse(deleted_count=deleted))
 
 
 # ---------------------------------------------------------------------------

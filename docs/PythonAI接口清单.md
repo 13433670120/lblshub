@@ -427,7 +427,21 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 { "code": 200, "message": "操作成功", "data": null }
 ```
 
-### 8.4 metadata 约定
+### 8.4 清空知识库（重建索引前置，阶段四第 5 轮）
+
+`POST /api/ai/knowledge/rebuild/{source_type}`
+
+- `source_type`：`log`（日志）/ `file`（文档），映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）
+- 逻辑：清空该 collection 全部分块 → `refresh_bm25()`；空库幂等返回 `deleted_count=0`
+- 说明：本接口只负责「清空 + 刷新 BM25」，真正的全量重放由阶段四 Java 逐条调 `ingest-log` / `ingest-file` 完成
+
+**响应**
+
+```json
+{ "code": 200, "message": "操作成功", "data": { "deleted_count": 20 } }
+```
+
+### 8.5 metadata 约定
 
 日志与文档分别写入两个 collection，metadata 各归各：
 

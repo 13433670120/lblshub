@@ -465,7 +465,114 @@ Base Path：`/api/file`
 
 ---
 
-## 8. 接口汇总表
+## 8. AI 网关模块（阶段四新增，5 个接口）
+
+Base Path：`/api/ai`
+
+AI 网关是 Java 侧对 Python AI 微服务的统一转发入口。Java 只做字段收敛转发、SSE 透传、traceId 传递与对话落库，不实现任何 RAG / 向量检索 / LLM 逻辑（遵守 CLAUDE.md 第 1、2 条）。
+
+统一入口 `/api/ai/chat` 与 `/api/ai/chat/stream` 按 `chatType` 路由到 5 条链路；不传 `chatType` 时由 Python 侧 LLM 意图分类。5 条链路：`knowledge_qa`（知识问答）/ `summary`（复盘总结）/ `log_generate`（日志生成）/ `code_analysis`（代码分析）/ `api_doc`（接口文档）。
+
+### 8.1 AI 统一对话入口（同步）
+
+- **POST** `/api/ai/chat`　（需鉴权）
+- 说明：字段收敛后转发 Python `POST /api/ai/chat`，返回归一化结果。生成唯一 traceId 贯穿全链路；携带 `sessionId` 时旁路落库 `ai_chat_record`（含 traceInfo）。`query/code/description` 三选一收敛到 `query`（`query` 优先，其次 `code`，最后 `description`）。
+
+请求体：
+
+```json
+{
+  "chatType": "knowledge_qa",
+  "query": "SpringBoot 多数据源怎么配置",
+  "code": null,
+  "description": null,
+  "sessionId": 1,
+  "period": "week",
+  "focus": null,
+  "tags": ["java"],
+  "logType": null,
+  "category": "后端",
+  "startTime": null,
+  "endTime": null
+}
+```
+
+响应 `data`：
+
+```json
+{
+  "chat_type": "knowledge_qa",
+  "content": "根据你的知识库，多数据源配置需要…… [1]",
+  "citations": [ { "id": "file-5-chunk0", "content": "……", "score": 0.92, "source": "vector+bm25", "metadata": {} } ],
+  "meta": {},
+  "related_errors": []
+}
+```
+
+### 8.2 AI 统一对话入口（SSE 流式）
+
+- **POST** `/api/ai/chat/stream`　（需鉴权，`text/event-stream`）
+- 说明：请求体同 `/api/ai/chat`。逐块透传 SSE 事件（`meta`/`related_errors`/`citations` → 若干 `delta` → `trace` → `done`，异常时 `error`），不先聚合；流正常结束后把完整 answer 落库 `ai_chat_record`（需携带 `sessionId`）。中途断开自动取消上游流。
+
+### 8.3 代码分析确认归档
+
+- **POST** `/api/ai/code-analysis/archive`　（需鉴权）
+- 说明：转发 Python `POST /api/ai/code-analysis/archive`，按 error_type 归并、count 累加（用户确认分析正确后调用）。
+
+请求体：
+
+```json
+{
+  "code": "java.lang.NullPointerException\n    at com.demo.UserService.login(UserService.java:42)",
+  "errorType": "NullPointerException",
+  "fingerprint": "空指针：对象未判空",
+  "rootCause": "对象为 null 时未判空",
+  "solution": "调用前判空"
+}
+```
+
+响应 `data`：`{ "fingerprint": "...", "error_type": "...", "count": 3, "root_cause": "...", "solution": "..." }`
+
+### 8.4 代码分析高频统计
+
+- **GET** `/api/ai/code-analysis/stats`　（需鉴权）
+- 说明：转发 Python `GET /api/ai/code-analysis/stats`，按异常类型聚合出现次数。
+
+响应 `data`：
+
+```json
+[
+  { "error_type": "NullPointerException", "count": 3 },
+  { "error_type": "超时", "count": 1 }
+]
+```
+
+### 8.5 重建知识库索引（自愈入口）
+
+- **POST** `/api/ai/rebuild/{sourceType}`　（需鉴权）
+- 说明：清空并全量重放对应知识库，修复 AI 服务不可用期间的漏增/漏改/漏删。`sourceType` ∈ `log`（日志库）/ `file`（文档库）。同步执行，返回清空分块数、尝试重放条数与成功重放条数。
+- 触发流程：Java 先调 Python 清空接口，再遍历业务库（`dev_log` 或 `knowledge_file`）逐条调 `ingest-log` / `ingest-file` 重放。
+
+路径参数：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| sourceType | string | `log` 重建日志库 / `file` 重建文档库 |
+
+响应 `data`：
+
+```json
+{
+  "sourceType": "log",
+  "deletedCount": 20,
+  "attemptedCount": 35,
+  "succeededCount": 33
+}
+```
+
+---
+
+## 9. 接口汇总表
 
 | # | 模块 | 方法 | 路径 | 鉴权 | 说明 |
 |---|------|------|------|------|------|
@@ -496,5 +603,10 @@ Base Path：`/api/file`
 | 25 | 对话 | GET | /api/ai-chat-record/session/{sessionId} | 是 | 按会话查对话列表 |
 | 26 | 文件 | POST | /api/file/upload | 是 | 上传文件 |
 | 27 | 文件 | DELETE | /api/file/{id} | 是 | 删除文件 |
+| 28 | AI 网关 | POST | /api/ai/chat | 是 | AI 统一对话入口（同步） |
+| 29 | AI 网关 | POST | /api/ai/chat/stream | 是 | AI 统一对话入口（SSE 流式） |
+| 30 | AI 网关 | POST | /api/ai/code-analysis/archive | 是 | 代码分析确认归档 |
+| 31 | AI 网关 | GET | /api/ai/code-analysis/stats | 是 | 代码分析高频统计 |
+| 32 | AI 网关 | POST | /api/ai/rebuild/{sourceType} | 是 | 重建知识库索引 |
 
-> 共计 27 个接口：用户 3、日志 5、标签 5、文档 5、会话 3、对话 4、文件 2。
+> 共计 32 个接口：用户 3、日志 5、标签 5、文档 5、会话 3、对话 4、文件 2、AI 网关 5。

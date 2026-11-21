@@ -20,7 +20,7 @@ from app.schemas.chat import (
     SummaryResponse,
 )
 from app.schemas.common import Result
-from app.schemas.ingest import IngestResponse, LogIngestRequest
+from app.schemas.ingest import IngestResponse, LogIngestRequest, RebuildResponse
 
 __all__ = [
     "Result",
@@ -40,4 +40,5 @@ __all__ = [
     "ApiDocResponse",
     "LogIngestRequest",
     "IngestResponse",
+    "RebuildResponse",
 ]

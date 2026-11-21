@@ -26,8 +26,12 @@ public class LogIngestClient {
 
     private final AiServiceClient aiServiceClient;
 
-    /** 日志入库：同步调用 Python {@code POST /api/ai/knowledge/ingest-log} */
-    public void ingestLog(Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
+    /** 日志入库：同步调用 Python {@code POST /api/ai/knowledge/ingest-log}。
+     *  <p>
+     *  返回是否成功（供阶段四第 5 轮重建索引统计 succeededCount）；失败仅告警不阻断日志 CRUD，
+     *  向量库一致性靠后续「重建索引」兜底。
+     */
+    public boolean ingestLog(Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
         // 手动蛇形映射（log_id / log_type），与 AiChatRequestMapper 约定一致
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("log_id", logId);
@@ -38,8 +42,10 @@ public class LogIngestClient {
         body.put("timestamp", timestamp);
         try {
             aiServiceClient.post("/api/ai/knowledge/ingest-log", body).block(TIMEOUT);
+            return true;
         } catch (Exception e) {
             log.warn("日志 {} 向量库入库失败（不影响日志 CRUD）：{}", logId, e.getMessage());
+            return false;
         }
     }
 
