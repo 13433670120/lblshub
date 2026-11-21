@@ -31,6 +31,7 @@ def ingest_log(
     log_type: str,
     tags: list[str],
     timestamp: int,
+    user_id: int | None = None,
 ) -> int:
     """把一条日志写入日志库 ``dev_log_knowledge``，返回实际写入的分块数。
 
@@ -48,6 +49,7 @@ def ingest_log(
         FIELD_TAG,
         FIELD_TIMESTAMP,
         FIELD_TYPE,
+        FIELD_USER_ID,
         get_vector_store,
     )
 
@@ -57,8 +59,14 @@ def ingest_log(
     store = get_vector_store()
 
     if not chunks:
-        # 无内容：删除该日志的全部旧块（幂等）
-        store.delete(where={SOURCE_ID: log_id})
+        # 无内容：删除该日志的全部旧块（幂等）。带 user_id 双重过滤（与 delete_by_source 口径一致）。
+        # 多条件必须显式 $and（ChromaDB get/delete 要求每层单操作符）
+        cleanup_where = (
+            {SOURCE_ID: log_id}
+            if user_id is None
+            else {"$and": [{SOURCE_ID: log_id}, {FIELD_USER_ID: user_id}]}
+        )
+        store.delete(where=cleanup_where)
         get_retriever().refresh_bm25()
         return 0
 
@@ -73,12 +81,15 @@ def ingest_log(
         for j, chunk in enumerate(chunks):
             ids.append(f"log-{log_id}-t{k}-chunk{j}")
             documents.append(chunk)
-            metadatas.append({
+            meta = {
                 SOURCE_ID: log_id,
                 FIELD_TAG: tag,
                 FIELD_TYPE: log_type,
                 FIELD_TIMESTAMP: timestamp,
-            })
+            }
+            if user_id is not None:
+                meta[FIELD_USER_ID] = user_id
+            metadatas.append(meta)
 
     embeddings = get_embedding_client().embed_documents(documents)
 
@@ -86,9 +97,15 @@ def ingest_log(
     # 避免「先删后写」在中间步骤失败导致该日志暂时从向量库消失。
     store.upsert(ids=ids, documents=documents, embeddings=embeddings, metadatas=metadatas)
 
-    # 再清理「旧 id 中不属于新 id」的残留块（标签数 / 分块数减少导致的旧块）
+    # 再清理「旧 id 中不属于新 id」的残留块（标签数 / 分块数减少导致的旧块）。
+    # 带 user_id 双重过滤（与 delete_by_source 口径一致）；source_id 全局唯一时结果等价，多一层防御。
     new_id_set = set(ids)
-    stale_ids = [d["id"] for d in store.get_all(where={SOURCE_ID: log_id}) if d["id"] not in new_id_set]
+    cleanup_where = (
+        {SOURCE_ID: log_id}
+        if user_id is None
+        else {"$and": [{SOURCE_ID: log_id}, {FIELD_USER_ID: user_id}]}
+    )
+    stale_ids = [d["id"] for d in store.get_all(where=cleanup_where) if d["id"] not in new_id_set]
     if stale_ids:
         store.delete(ids=stale_ids)
 
@@ -155,6 +172,7 @@ def ingest_file(
     file_type: str,
     category: str | None,
     timestamp: int,
+    user_id: int | None = None,
 ) -> int:
     """把一份上传文档写入文档库 ``knowledge_doc``，返回实际写入的分块数。
 
@@ -170,6 +188,7 @@ def ingest_file(
     from app.retrieval.vector_store import (
         FIELD_CATEGORY,
         FIELD_TIMESTAMP,
+        FIELD_USER_ID,
         get_doc_vector_store,
     )
 
@@ -179,23 +198,29 @@ def ingest_file(
     store = get_doc_vector_store()
 
     ids = [f"file-{doc_id}-chunk{j}" for j in range(len(chunks))]
-    metadatas = [
-        {
-            SOURCE_ID: doc_id,
-            FIELD_CATEGORY: category or "",
-            FIELD_TIMESTAMP: timestamp,
-        }
-        for _ in chunks
-    ]
+    base_meta = {
+        SOURCE_ID: doc_id,
+        FIELD_CATEGORY: category or "",
+        FIELD_TIMESTAMP: timestamp,
+    }
+    if user_id is not None:
+        base_meta[FIELD_USER_ID] = user_id
+    metadatas = [dict(base_meta) for _ in chunks]
 
     embeddings = get_embedding_client().embed_documents(chunks)
 
     # 先写新块（upsert：同 id 覆盖、新 id 新增），失败时旧块仍保留
     store.upsert(ids=ids, documents=chunks, embeddings=embeddings, metadatas=metadatas)
 
-    # 再清理「旧 id 中不属于新 id」的残留块（分块数减少导致的旧块）
+    # 再清理「旧 id 中不属于新 id」的残留块（分块数减少导致的旧块）。
+    # 带 user_id 双重过滤（与 delete_by_source 口径一致）；source_id 全局唯一时结果等价，多一层防御。
     new_id_set = set(ids)
-    stale_ids = [d["id"] for d in store.get_all(where={SOURCE_ID: doc_id}) if d["id"] not in new_id_set]
+    cleanup_where = (
+        {SOURCE_ID: doc_id}
+        if user_id is None
+        else {"$and": [{SOURCE_ID: doc_id}, {FIELD_USER_ID: user_id}]}
+    )
+    stale_ids = [d["id"] for d in store.get_all(where=cleanup_where) if d["id"] not in new_id_set]
     if stale_ids:
         store.delete(ids=stale_ids)
 
@@ -204,37 +229,48 @@ def ingest_file(
     return len(ids)
 
 
-def delete_by_source(source_type: str, source_id: int) -> None:
+def delete_by_source(source_type: str, source_id: int, user_id: int | None = None) -> None:
     """按 ``source_id`` 删除对应 collection 的分块，并刷新对应 retriever 的 BM25。
 
     ``source_type`` ∈ {log, file}：log -> ``dev_log_knowledge``，file -> ``knowledge_doc``。
+    ``user_id`` 非空时同时按 userId 过滤（阶段四第 5 轮 userId 隔离，防止越权删他人分块）；
     无匹配块时静默成功（幂等）。
     """
     from app.retrieval.retriever import get_doc_retriever, get_retriever
-    from app.retrieval.vector_store import get_doc_vector_store, get_vector_store
+    from app.retrieval.vector_store import FIELD_USER_ID, get_doc_vector_store, get_vector_store
+
+    # ChromaDB 的 get/delete 要求 where 每层最多一个操作符，多条件必须显式 $and（不能直接给多个顶层 key）
+    where = (
+        {SOURCE_ID: source_id}
+        if user_id is None
+        else {"$and": [{SOURCE_ID: source_id}, {FIELD_USER_ID: user_id}]}
+    )
 
     if source_type == "log":
-        get_vector_store().delete(where={SOURCE_ID: source_id})
+        get_vector_store().delete(where=where)
         get_retriever().refresh_bm25()
     elif source_type == "file":
-        get_doc_vector_store().delete(where={SOURCE_ID: source_id})
+        get_doc_vector_store().delete(where=where)
         get_doc_retriever().refresh_bm25()
     else:
         raise ValueError(f"未知 source_type: {source_type}")
-    logger.info("已删除 %s:%s 的知识库分块", source_type, source_id)
+    logger.info("已删除 %s:%s 的知识库分块（user_id=%s）", source_type, source_id, user_id)
 
 
-def clear_source_type(source_type: str) -> int:
-    """清空指定知识库全部分块并刷新 BM25（阶段四第 5 轮重建索引的前置步骤）。
+def clear_source_type(source_type: str, user_id: int | None = None) -> int:
+    """清空指定知识库分块并刷新 BM25（阶段四第 5 轮重建索引的前置步骤）。
 
     ``source_type`` ∈ {log, file}：log -> ``dev_log_knowledge``，file -> ``knowledge_doc``。
-    真正的「全量重放」由阶段四 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，
+    真正的「全量重放」由 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，
     本函数只负责清空 + 刷新 BM25（待办 #12：文档库与日志库共用同一套重建入口）。
 
-    返回清空前的分块数（count）；空库返回 0（幂等）。
+    - ``user_id`` 非空：只清空该用户的分块（userId 隔离，重建只清当前用户）。
+    - ``user_id`` 为空：清空整个 collection（旧行为，仅测试 / 无隔离场景）。
+
+    返回清空的分块数；空库返回 0（幂等）。
     """
     from app.retrieval.retriever import get_doc_retriever, get_retriever
-    from app.retrieval.vector_store import get_doc_vector_store, get_vector_store
+    from app.retrieval.vector_store import FIELD_USER_ID, get_doc_vector_store, get_vector_store
 
     if source_type == "log":
         store = get_vector_store()
@@ -245,8 +281,14 @@ def clear_source_type(source_type: str) -> int:
     else:
         raise ValueError(f"未知 source_type: {source_type}")
 
-    deleted = store.count()
-    store.reset()
+    if user_id is None:
+        deleted = store.count()
+        store.reset()
+    else:
+        where = {FIELD_USER_ID: user_id}
+        deleted = store.count(where=where)
+        store.delete(where=where)
+
     retriever.refresh_bm25()
-    logger.info("已清空 %s 知识库，删除分块 %d", source_type, deleted)
+    logger.info("已清空 %s 知识库（user_id=%s），删除分块 %d", source_type, user_id, deleted)
     return deleted

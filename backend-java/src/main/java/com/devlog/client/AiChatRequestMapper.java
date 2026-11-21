@@ -25,10 +25,11 @@ public final class AiChatRequestMapper {
     private AiChatRequestMapper() {
     }
 
-    /** 构建转发给 Python /api/ai/chat 的请求体。 */
-    public static Map<String, Object> buildChatBody(AiChatRequestDTO dto) {
+    /** 构建转发给 Python /api/ai/chat 的请求体。user_id 由调用方（已鉴权的当前用户）传入。 */
+    public static Map<String, Object> buildChatBody(AiChatRequestDTO dto, Long userId) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("chat_type", blankToNull(dto.getChatType()));
+        body.put("user_id", userId);
         body.put("query", resolveQuery(dto));
         body.put("period", resolvePeriod(dto.getPeriod()));
         body.put("focus", blankToNull(dto.getFocus()));

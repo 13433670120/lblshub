@@ -85,7 +85,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         // 同步逻辑删除该日志的标签关联，避免残留
         devLogTagMapper.delete(new LambdaQueryWrapper<DevLogTag>().eq(DevLogTag::getLogId, log.getId()));
         Long logId = log.getId();
-        afterCommit(() -> knowledgeIngestAsyncService.deleteLogAsync(logId));
+        afterCommit(() -> knowledgeIngestAsyncService.deleteLogAsync(log.getUserId(), logId));
     }
 
     @Override
@@ -160,7 +160,7 @@ public class DevLogServiceImpl extends ServiceImpl<DevLogMapper, DevLog> impleme
         String title = log.getTitle();
         String content = log.getContent();
         String type = log.getType();
-        afterCommit(() -> knowledgeIngestAsyncService.ingestLogAsync(logId, title, content, type, tagNames, timestamp));
+        afterCommit(() -> knowledgeIngestAsyncService.ingestLogAsync(log.getUserId(), logId, title, content, type, tagNames, timestamp));
     }
 
     /** 事务提交后执行；无活跃事务时立即执行（兜底）。避免「事务未提交就写向量库」产生孤儿数据 */

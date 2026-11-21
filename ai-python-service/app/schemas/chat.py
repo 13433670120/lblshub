@@ -29,6 +29,7 @@ class KnowledgeQARequest(BaseModel):
     """知识问答请求（检索对象为文档库 knowledge_doc）。"""
 
     query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] = Field(..., description="用户问题")
+    user_id: int = Field(..., description="用户 id（向量库 userId 隔离维度）")
     category: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="文档分类过滤（可选）")
     start_time: int | None = Field(default=None, description="起始时间戳（秒，可选）")
     end_time: int | None = Field(default=None, description="结束时间戳（秒，可选）")
@@ -44,6 +45,7 @@ class SummaryRequest(BaseModel):
     """复盘总结请求。"""
 
     period: Literal["week", "month"] = Field(default="week", description="复盘周期：周/月")
+    user_id: int = Field(..., description="用户 id（向量库 userId 隔离维度）")
     focus: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="复盘关注点（可选，缺省用通用查询词）")
     start_time: int | None = Field(default=None, description="起始时间戳（秒，可选，缺省按 period 推算）")
     end_time: int | None = Field(default=None, description="结束时间戳（秒，可选，缺省按 period 推算）")
@@ -94,6 +96,7 @@ class ChatRequest(BaseModel):
     """
 
     chat_type: ChatType | None = Field(default=None, description="显式指定链路类型；None 走意图分类")
+    user_id: int = Field(..., description="用户 id（向量库 userId 隔离维度；生成类链路不使用但仍需携带）")
     query: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20000)] = Field(default="", description="用户输入（问题/工作描述/报错/接口代码，统一上限 20000）")
     period: Literal["week", "month"] = Field(default="week", description="复盘周期（summary 使用）")
     focus: Annotated[str | None, StringConstraints(strip_whitespace=True)] = Field(default=None, description="复盘关注点（summary 使用）")

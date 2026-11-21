@@ -18,6 +18,7 @@ class LogIngestRequest(BaseModel):
     """
 
     log_id: int = Field(..., description="业务库 dev_log 主键（删除定位字段 source_id）", example=1)
+    user_id: int = Field(..., description="数据归属用户 id（向量库 userId 隔离维度）", example=1)
     title: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = Field(default="", description="日志标题", example="完成用户模块开发")
     content: Annotated[str, StringConstraints(strip_whitespace=True)] = Field(default="", description="日志正文", example="今天完成了用户注册、登录与 JWT 鉴权联调……")
     log_type: Annotated[str, StringConstraints(strip_whitespace=True, max_length=32)] = Field(default="", description="日志类型：学习/开发/问题", example="开发")
@@ -34,6 +35,7 @@ class FileIngestRequest(BaseModel):
     """
 
     doc_id: int = Field(..., description="业务库 knowledge_file 主键（删除定位字段 source_id）", example=5)
+    user_id: int = Field(..., description="数据归属用户 id（向量库 userId 隔离维度）", example=1)
     file_path: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] = Field(..., description="物理文件绝对路径", example="D:/devlog/upload/2026/09/28/3f2c8a1b.pdf")
     file_type: Literal["pdf", "docx", "md", "txt"] = Field(..., description="文件类型（扩展名）", example="pdf")
     category: Annotated[str | None, StringConstraints(strip_whitespace=True, max_length=64)] = Field(default=None, description="文档分类（可选）", example="后端")

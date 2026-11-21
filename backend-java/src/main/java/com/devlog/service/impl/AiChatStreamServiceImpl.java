@@ -47,7 +47,7 @@ public class AiChatStreamServiceImpl implements AiChatStreamService {
 
     @Override
     public Flux<ServerSentEvent<String>> stream(AiChatRequestDTO dto, Long userId) {
-        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto);
+        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto, userId);
         String query = AiChatRequestMapper.resolveQuery(dto);
         Long sessionId = dto.getSessionId();
         // chatType 已由 DTO @Pattern 英文枚举白名单约束；buildChatBody 只做 blankToNull 归一，缺省时落库回退用

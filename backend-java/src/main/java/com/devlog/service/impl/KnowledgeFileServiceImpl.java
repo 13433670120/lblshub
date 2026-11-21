@@ -69,7 +69,7 @@ public class KnowledgeFileServiceImpl extends ServiceImpl<KnowledgeFileMapper, K
         removeById(file.getId());
         localFileStorageService.deleteByRelativePath(filePath);
         // 异步清理向量库文档库分块（file 分支，失败仅告警不阻断）
-        knowledgeIngestAsyncService.deleteFileAsync(file.getId());
+        knowledgeIngestAsyncService.deleteFileAsync(file.getUserId(), file.getId());
     }
 
     @Override

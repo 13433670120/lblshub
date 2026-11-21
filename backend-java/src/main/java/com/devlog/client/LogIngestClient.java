@@ -21,8 +21,9 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class LogIngestClient {
 
-    /** 单次同步调用的等待上限，避免 AI 服务卡死时拖垮日志 CRUD */
-    private static final Duration TIMEOUT = Duration.ofSeconds(30);
+    /** 单次同步调用的等待上限。对齐 FileIngestClient 与全局 120s 读超时：
+     *  冷启动时首次入库会触发 Python 加载 Embedding 模型（约 40~60s），30s 会把首条日志误判为失败。 */
+    private static final Duration TIMEOUT = Duration.ofSeconds(120);
 
     private final AiServiceClient aiServiceClient;
 
@@ -31,10 +32,11 @@ public class LogIngestClient {
      *  返回是否成功（供阶段四第 5 轮重建索引统计 succeededCount）；失败仅告警不阻断日志 CRUD，
      *  向量库一致性靠后续「重建索引」兜底。
      */
-    public boolean ingestLog(Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
-        // 手动蛇形映射（log_id / log_type），与 AiChatRequestMapper 约定一致
+    public boolean ingestLog(Long userId, Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
+        // 手动蛇形映射（log_id / log_type / user_id），与 AiChatRequestMapper 约定一致
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("log_id", logId);
+        body.put("user_id", userId);
         body.put("title", title);
         body.put("content", content);
         body.put("log_type", logType);
@@ -49,10 +51,10 @@ public class LogIngestClient {
         }
     }
 
-    /** 日志删除：同步调用 Python {@code DELETE /api/ai/knowledge/log/{logId}} */
-    public void deleteLog(Long logId) {
+    /** 日志删除：同步调用 Python {@code DELETE /api/ai/knowledge/log/{logId}?user_id={userId}} */
+    public void deleteLog(Long userId, Long logId) {
         try {
-            aiServiceClient.delete("/api/ai/knowledge/log/" + logId).block(TIMEOUT);
+            aiServiceClient.delete("/api/ai/knowledge/log/" + logId + "?user_id=" + userId).block(TIMEOUT);
         } catch (Exception e) {
             log.warn("日志 {} 向量库删除失败（不影响日志 CRUD）：{}", logId, e.getMessage());
         }

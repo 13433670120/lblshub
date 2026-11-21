@@ -97,7 +97,7 @@ public class FileServiceImpl implements FileService {
         knowledgeFileMapper.deleteById(entity.getId());
         localFileStorageService.deleteByRelativePath(entity.getFilePath());
         // 异步清理向量库文档库分块（file 分支，失败仅告警不阻断）
-        knowledgeIngestAsyncService.deleteFileAsync(entity.getId());
+        knowledgeIngestAsyncService.deleteFileAsync(entity.getUserId(), entity.getId());
     }
 
     /** 组装绝对路径 + 上传时间戳，异步触发文档解析入库（时间戳写入 metadata 供按时间过滤） */
@@ -107,7 +107,7 @@ public class FileServiceImpl implements FileService {
                 ? System.currentTimeMillis() / 1000
                 : entity.getCreateTime().atZone(ZoneId.systemDefault()).toEpochSecond();
         knowledgeIngestAsyncService.ingestFileAsync(
-                entity.getId(), absolutePath, entity.getFileType(), entity.getCategory(), timestamp);
+                entity.getUserId(), entity.getId(), absolutePath, entity.getFileType(), entity.getCategory(), timestamp);
     }
 
     /** 校验文件记录归属当前用户，返回文件记录 */

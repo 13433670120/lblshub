@@ -41,6 +41,7 @@ class GraphState(TypedDict, total=False):
 
     query: str
     chat_type: str
+    user_id: int | None
     # 各链路可选入参（来自统一请求体）
     period: str
     focus: str | None
@@ -97,6 +98,7 @@ def _knowledge_qa_node(state: GraphState) -> dict:
         category=state.get("category"),
         start_time=state.get("start_time"),
         end_time=state.get("end_time"),
+        user_id=state.get("user_id"),
     )
     return {
         "content": result.answer,
@@ -112,6 +114,7 @@ def _summary_node(state: GraphState) -> dict:
         start_time=state.get("start_time"),
         end_time=state.get("end_time"),
         focus=state.get("focus"),
+        user_id=state.get("user_id"),
     )
     return {
         "content": result.summary,
@@ -203,12 +206,14 @@ def build_state(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ) -> dict:
     """把统一请求体归一化为 LangGraph 初始 state（chatType 枚举 -> 字符串值）。"""
     ct = chat_type.value if isinstance(chat_type, ChatType) else (chat_type or "")
     return {
         "query": query or "",
         "chat_type": ct,
+        "user_id": user_id,
         "period": period or "week",
         "focus": focus,
         "tags": tags,
@@ -250,6 +255,7 @@ def _dispatch_stream(chat_type: str, state: dict) -> StreamOutcome:
             category=state.get("category"),
             start_time=state.get("start_time"),
             end_time=state.get("end_time"),
+            user_id=state.get("user_id"),
         )
         return StreamOutcome(chat_type, {"citations": citations}, tokens)
     if chat_type == "summary":
@@ -260,6 +266,7 @@ def _dispatch_stream(chat_type: str, state: dict) -> StreamOutcome:
             start_time=state.get("start_time"),
             end_time=state.get("end_time"),
             focus=state.get("focus"),
+            user_id=state.get("user_id"),
         )
         return StreamOutcome(chat_type, {"meta": meta, "citations": citations}, tokens)
     if chat_type == "log_generate":

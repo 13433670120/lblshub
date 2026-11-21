@@ -38,20 +38,20 @@ public class KnowledgeIngestAsyncService {
 
     /** 日志入库（异步）：新增 / 编辑后触发 */
     @Async(AsyncConfig.AI_INGEST_EXECUTOR)
-    public void ingestLogAsync(Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
-        logIngestClient.ingestLog(logId, title, content, logType, tags, timestamp);
+    public void ingestLogAsync(Long userId, Long logId, String title, String content, String logType, List<String> tags, long timestamp) {
+        logIngestClient.ingestLog(userId, logId, title, content, logType, tags, timestamp);
     }
 
     /** 日志删除（异步）：删除后清理向量库对应分块 */
     @Async(AsyncConfig.AI_INGEST_EXECUTOR)
-    public void deleteLogAsync(Long logId) {
-        logIngestClient.deleteLog(logId);
+    public void deleteLogAsync(Long userId, Long logId) {
+        logIngestClient.deleteLog(userId, logId);
     }
 
     /** 文档解析入库（异步）：PARSING → 调 Python → DONE/FAILED */
     @Async(AsyncConfig.AI_INGEST_EXECUTOR)
-    public void ingestFileAsync(Long docId, String absolutePath, String fileType, String category, long timestamp) {
-        ingestFileSync(docId, absolutePath, fileType, category, timestamp);
+    public void ingestFileAsync(Long userId, Long docId, String absolutePath, String fileType, String category, long timestamp) {
+        ingestFileSync(userId, docId, absolutePath, fileType, category, timestamp);
     }
 
     /**
@@ -61,7 +61,7 @@ public class KnowledgeIngestAsyncService {
      * 非 {@code @Async}，调用方（重建服务）直接同步执行。
      * 返回是否入库成功（最终状态 DONE）；跳过 / FAILED 返回 false，供重建统计 succeededCount。
      */
-    public boolean ingestFileSync(Long docId, String absolutePath, String fileType, String category, long timestamp) {
+    public boolean ingestFileSync(Long userId, Long docId, String absolutePath, String fileType, String category, long timestamp) {
         // 上传后立即删除等场景：记录已逻辑删除则跳过，避免向向量库写入孤儿块
         if (knowledgeFileMapper.selectById(docId) == null) {
             log.info("文档 {} 已删除，跳过解析入库", docId);
@@ -75,7 +75,7 @@ public class KnowledgeIngestAsyncService {
         }
         updateStatus(docId, KnowledgeFile.STATUS_PARSING, 0, null);
         try {
-            int chunkCount = fileIngestClient.ingestFile(docId, absolutePath, fileType, category, timestamp);
+            int chunkCount = fileIngestClient.ingestFile(userId, docId, absolutePath, fileType, category, timestamp);
             updateStatus(docId, KnowledgeFile.STATUS_DONE, chunkCount, null);
             return true;
         } catch (Exception e) {
@@ -88,8 +88,8 @@ public class KnowledgeIngestAsyncService {
 
     /** 文档删除（异步）：删除后清理文档库对应分块 */
     @Async(AsyncConfig.AI_INGEST_EXECUTOR)
-    public void deleteFileAsync(Long docId) {
-        fileIngestClient.deleteFile(docId);
+    public void deleteFileAsync(Long userId, Long docId) {
+        fileIngestClient.deleteFile(userId, docId);
     }
 
     /** 回写 knowledge_file 解析状态：显式 SET，chunkCount / errMsg 可置 0 / null，并刷新 update_time 便于观测 */

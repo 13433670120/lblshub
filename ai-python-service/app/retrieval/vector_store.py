@@ -39,6 +39,7 @@ FIELD_TAG = "tag"
 FIELD_TYPE = "log_type"
 FIELD_TIMESTAMP = "timestamp"
 FIELD_CATEGORY = "category"
+FIELD_USER_ID = "user_id"
 
 
 def build_metadata_filter(
@@ -47,13 +48,15 @@ def build_metadata_filter(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ) -> dict | None:
-    """构造 ChromaDB ``where`` 过滤条件（tag / 分类 / 文档分类 / 时间范围）。
+    """构造 ChromaDB ``where`` 过滤条件（tag / 分类 / 文档分类 / 时间范围 / userId）。
 
     - tags: 多个标签之间为「或」关系（$in）；None 表示不过滤标签。
     - log_type: 精确匹配单个日志分类（学习/开发/问题）。
     - category: 精确匹配单个文档分类（文档库 knowledge_doc 使用）。
     - start_time / end_time: epoch 秒，闭区间 [$gte, $lte]，与 timestamp 字段比较。
+    - user_id: 数据归属用户 id（userId 隔离维度）；None 表示不过滤（仅测试/无隔离场景）。
 
     全部为 None 时返回 None（不过滤）。返回的 dict 可直接传给 VectorStore.query 的 where。
     """
@@ -66,6 +69,8 @@ def build_metadata_filter(
         clauses.append({FIELD_TYPE: log_type})
     if category:
         clauses.append({FIELD_CATEGORY: category})
+    if user_id is not None:
+        clauses.append({FIELD_USER_ID: user_id})
 
     # 时间范围：$gte / $lte 各为独立的单操作符表达式（ChromaDB 要求每个表达式只能有一个操作符，
     # 不能用 {"timestamp": {"$gte": a, "$lte": b}}，否则报 "exactly one operator"）。
@@ -241,9 +246,15 @@ class VectorStore:
             "metadata": (raw.get("metadatas") or [{}])[0] or {},
         }
 
-    def count(self) -> int:
-        """返回 collection 当前文档数（调试 / 验证用）。"""
-        return self._ensure_collection().count()
+    def count(self, where: dict | None = None) -> int:
+        """返回 collection 文档数；``where`` 非空时按元数据过滤计数（userId 隔离清空用）。
+
+        Chroma 的 ``count()`` 不支持 where，用 ``get(include=[])`` 只取 id 再数个数，避免加载正文。
+        """
+        collection = self._ensure_collection()
+        if where is None:
+            return collection.count()
+        return len(collection.get(where=where, include=[])["ids"])
 
     def reset(self) -> None:
         """清空 collection（仅测试 / 重建索引用，生产慎用）。"""

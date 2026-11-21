@@ -31,6 +31,7 @@ def retrieve_docs(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ) -> list[dict]:
     """检索相关文档（复用第 3 轮混合检索链路，检索对象为文档库 knowledge_doc）。
 
@@ -44,6 +45,7 @@ def retrieve_docs(
         category=category,
         start_time=start_time,
         end_time=end_time,
+        user_id=user_id,
     )
 
 
@@ -59,13 +61,17 @@ def build_messages(query: str, docs: list[dict]) -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _key(query: str, category: str | None, start_time: int | None, end_time: int | None) -> str:
-    """构造缓存 key：问题 + 检索过滤（category）+ 配置指纹（见 cache.build_key）。"""
+def _key(query: str, category: str | None, start_time: int | None, end_time: int | None, user_id: int | None) -> str:
+    """构造缓存 key：用户 + 问题 + 检索过滤（category）+ 配置指纹（见 cache.build_key）。
+
+    user_id 必须纳入 key：否则不同用户相同问题会命中同一缓存，造成跨用户数据串味。
+    """
     return result_cache.build_key("knowledge_qa", {
         "query": query,
         "category": category,
         "start_time": start_time,
         "end_time": end_time,
+        "user_id": user_id,
     })
 
 
@@ -75,17 +81,18 @@ def answer(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ) -> KnowledgeQAResult:
     """非流式问答，返回 answer + citations。
 
-    结果走 Redis 缓存（第 7 轮）：相同问题 + 相同过滤条件命中缓存直接返回，跳过检索 + LLM；
+    结果走 Redis 缓存（第 7 轮）：相同用户 + 相同问题 + 相同过滤条件命中缓存直接返回，跳过检索 + LLM；
     LLM 超时 / 报错时降级返回检索结果（不抛 500）。
     """
     cache = result_cache.get_result_cache()
-    key = _key(query, category, start_time, end_time)
+    key = _key(query, category, start_time, end_time, user_id)
 
     def compute() -> KnowledgeQAResult:
-        docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time)
+        docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time, user_id=user_id)
         text = fallback.call_llm("knowledge_qa", build_messages(query, docs), retrieval_docs=docs)
         return KnowledgeQAResult(answer=text, citations=to_citations(docs))
 
@@ -98,6 +105,7 @@ def stream_answer(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ) -> tuple[list[dict], object]:
     """流式问答：返回 ``(citations, token 迭代器)``。
 
@@ -105,7 +113,7 @@ def stream_answer(
     供上层 SSE 依次推送 citations 事件与 delta 事件。token 迭代器套了流式降级：
     流中断时补一条提示，而非让 SSE 抛 error。
     """
-    docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time)
+    docs = retrieve_docs(query, category=category, start_time=start_time, end_time=end_time, user_id=user_id)
     citations = to_citations(docs)
     tokens = fallback.stream_with_fallback(
         "knowledge_qa", get_llm_client().stream_chat(build_messages(query, docs))

@@ -3,6 +3,7 @@
 > 阶段三第 4A 轮交付物：5 条 AI 功能链路的 REST 接口 + SSE 流式端点，供阶段四 Java WebClient 调用。
 > 阶段三第 4B 轮新增：LangGraph 意图路由统一入口 `/api/ai/chat`。
 > 阶段四第 2 轮 B / C 新增：知识库入库 / 删除接口（第 8 节，供 Java 日志 / 文档入库调用）。
+> 阶段四第 5 轮新增：向量库 userId 隔离（日志库/文档库 metadata 加 user_id，检索/删除/重建按 user_id 过滤）。
 > 在线文档：启动服务后访问 http://localhost:8000/docs（Swagger UI）。
 
 ## 0. 通用约定
@@ -55,6 +56,7 @@
 
 ```json
 {
+  "user_id": 1,
   "query": "SpringBoot 多数据源怎么配置",
   "category": "后端",
   "start_time": 1750000000,
@@ -62,7 +64,7 @@
 }
 ```
 
-（`category` / `start_time` / `end_time` 均可选，用于元数据过滤）
+（`user_id` 必填，用于向量库 userId 隔离；`category` / `start_time` / `end_time` 均可选，用于元数据过滤）
 
 **响应**
 
@@ -96,7 +98,7 @@
 **请求**
 
 ```json
-{ "period": "week", "focus": "Java", "tags": null, "log_type": null }
+{ "user_id": 1, "period": "week", "focus": "Java", "tags": null, "log_type": null }
 ```
 
 - `period`：`week`（近 7 天）/ `month`（近 30 天），默认 `week`
@@ -258,6 +260,7 @@
 ```json
 {
   "chat_type": "knowledge_qa",
+  "user_id": 1,
   "query": "SpringBoot 多数据源怎么配置",
   "period": "week",
   "focus": null,
@@ -270,6 +273,7 @@
 ```
 
 - `chat_type`：`knowledge_qa` / `summary` / `log_generate` / `code_analysis` / `api_doc`，或 `null`（走意图分类）
+- `user_id`：必填，向量库 userId 隔离维度（生成类链路不使用，但统一入口仍要求携带）
 - `query`：统一主输入（问答问题 / 工作描述 / 报错文本 / 接口代码）；`summary` 可留空（走 `focus` / 默认查询词）
 - 其余字段（`period` / `focus` / `tags` / `log_type` / `category` / `start_time` / `end_time`）为某几条链路专用，其余链路忽略
 
@@ -365,6 +369,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 ```json
 {
   "log_id": 1,
+  "user_id": 1,
   "title": "完成用户模块开发",
   "content": "今天完成了用户注册、登录与 JWT 鉴权联调……",
   "log_type": "学习",
@@ -374,6 +379,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 ```
 
 - `log_id`：业务库 `dev_log` 主键；`timestamp` 为 epoch 秒（Java 侧把 `create_time` 转换后传入）
+- `user_id`：数据归属用户 id（写入 metadata，供检索按 userId 隔离）
 - `tags`：日志标签名列表；多标签按标签冗余入库，保证按任意标签过滤都能命中
 
 **响应**
@@ -394,6 +400,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 ```json
 {
   "doc_id": 5,
+  "user_id": 1,
   "file_path": "D:/devlog/upload/2026/09/28/3f2c8a1b9d0e4f5a6b7c8d9e0f1a2b3c.pdf",
   "file_type": "pdf",
   "category": "后端",
@@ -402,6 +409,7 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 ```
 
 - `file_path`：物理文件**绝对路径**（Java 侧把 `baseDir` 解析出的绝对路径与相对文件名拼接后传入，Python 侧直接读、不做路径拼接）
+- `user_id`：数据归属用户 id（写入 metadata，供检索按 userId 隔离）
 - `timestamp`：上传时间戳（epoch 秒），写入 metadata 供知识库问答按时间过滤
 - 逻辑：读取物理文件 → 按 `file_type`（pdf/docx/md/txt）解析文本 → 分块 → Embedding → 写文档库 `knowledge_doc` → `refresh_bm25()`
 - 幂等：先 upsert 新块，再删「旧 id 中不属于新 id」的残留块
@@ -416,10 +424,11 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 ### 8.3 删除知识库分块
 
-`DELETE /api/ai/knowledge/{source_type}/{source_id}`
+`DELETE /api/ai/knowledge/{source_type}/{source_id}?user_id={user_id}`
 
 - `source_type`：`log`（日志）/ `file`（文档），映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）；`source_id`：对应业务主键
-- 按 `where={source_id}` 删除对应分块 → `refresh_bm25()`；无匹配块时静默成功（幂等）
+- Query 参数 `user_id`（必填）：数据归属用户 id，删除时按 `where={source_id, user_id}` 精确清理，防止越权删他人分块
+- 删除对应分块 → `refresh_bm25()`；无匹配块时静默成功（幂等）
 
 **响应**
 
@@ -429,10 +438,11 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 ### 8.4 清空知识库（重建索引前置，阶段四第 5 轮）
 
-`POST /api/ai/knowledge/rebuild/{source_type}`
+`POST /api/ai/knowledge/rebuild/{source_type}?user_id={user_id}`
 
 - `source_type`：`log`（日志）/ `file`（文档），映射到对应 collection（log→`dev_log_knowledge`，file→`knowledge_doc`）
-- 逻辑：清空该 collection 全部分块 → `refresh_bm25()`；空库幂等返回 `deleted_count=0`
+- Query 参数 `user_id`（必填）：数据归属用户 id，只清空该用户的分块
+- 逻辑：清空该用户分块 → `refresh_bm25()`；空库幂等返回 `deleted_count=0`
 - 说明：本接口只负责「清空 + 刷新 BM25」，真正的全量重放由阶段四 Java 逐条调 `ingest-log` / `ingest-file` 完成
 
 **响应**
@@ -445,8 +455,8 @@ Prompt 模板、检索 TopN / 重排数量、模型参数（model / temperature 
 
 日志与文档分别写入两个 collection，metadata 各归各：
 
-- 日志库 `dev_log_knowledge`：`source_id`（logId）、`tag`（标签）、`log_type`（学习/开发/问题）、`timestamp`
-- 文档库 `knowledge_doc`：`source_id`（docId）、`category`（分类）、`timestamp`
+- 日志库 `dev_log_knowledge`：`source_id`（logId）、`user_id`（数据归属）、`tag`（标签）、`log_type`（学习/开发/问题）、`timestamp`
+- 文档库 `knowledge_doc`：`source_id`（docId）、`user_id`（数据归属）、`category`（分类）、`timestamp`
 
-检索侧：`summary`（复盘）检索日志库（`tags` / `log_type` / 时间过滤）；`knowledge_qa`（知识库问答）检索文档库（新增 `category` 过滤）。
+检索侧：`summary`（复盘）检索日志库（`user_id` / `tags` / `log_type` / 时间过滤）；`knowledge_qa`（知识库问答）检索文档库（`user_id` + `category` 过滤）。两者检索时都强制按 `user_id` 隔离，只命中当前用户数据。
 

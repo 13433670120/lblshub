@@ -62,9 +62,10 @@ class AiChatRequestMapperTest {
         dto.setEndTime(1760000000L);
         dto.setTags(List.of("java"));
 
-        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto);
+        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto, 1L);
 
         assertThat(body.get("chat_type")).isEqualTo("code_analysis");
+        assertThat(body.get("user_id")).isEqualTo(1L);
         assertThat(body.get("query")).isEqualTo("NullPointerException");
         assertThat(body.get("period")).isEqualTo("week"); // 缺省补 week
         assertThat(body.get("log_type")).isEqualTo("开发");
@@ -80,7 +81,7 @@ class AiChatRequestMapperTest {
         dto.setChatType("  ");
         dto.setQuery("帮我总结本周开发日志");
 
-        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto);
+        Map<String, Object> body = AiChatRequestMapper.buildChatBody(dto, 1L);
 
         assertThat(body.get("chat_type")).isNull();
     }

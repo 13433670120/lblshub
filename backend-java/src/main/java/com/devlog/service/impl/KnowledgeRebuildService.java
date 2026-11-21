@@ -36,16 +36,17 @@ import java.util.Map;
  *   <li>文档库：清空 {@code knowledge_doc} → 遍历 {@code knowledge_file} 逐条调 {@code ingest-file}
  *       （复用 {@link KnowledgeIngestAsyncService#ingestFileSync} 的状态机，物理文件缺失回写 FAILED）。</li>
  * </ul>
- * 说明：重建为全局操作（重放业务库全部非删除记录），当前向量库无 userId 隔离，故不做按用户过滤；
- * 待阶段五补齐 userId 隔离后需同步重估本入口的按用户维度。
+ * 说明：重建按当前用户维度执行（阶段四第 5 轮 userId 隔离）：清空该用户分块 → 重放该用户的
+ * dev_log / knowledge_file 记录，不触碰其他用户数据。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class KnowledgeRebuildService {
 
-    /** 单次清空调用的等待上限，与其它入库客户端保持一致 */
-    private static final Duration CLEAR_TIMEOUT = Duration.ofSeconds(30);
+    /** 单次清空调用的等待上限。对齐全局 120s 读超时：清空会触发 Python 冷启动首次 import
+     *  torch / sentence-transformers / FlagEmbedding 等重依赖（约 40~60s）。 */
+    private static final Duration CLEAR_TIMEOUT = Duration.ofSeconds(120);
 
     private final AiServiceClient aiServiceClient;
     private final LogIngestClient logIngestClient;
@@ -56,40 +57,42 @@ public class KnowledgeRebuildService {
     private final KnowledgeFileMapper knowledgeFileMapper;
     private final LocalFileStorageService localFileStorageService;
 
-    /** 重建日志库：清空 dev_log_knowledge → 全量重放 dev_log（逐条 ingest-log，含标签冗余）。 */
-    public KnowledgeRebuildVO rebuildLogLibrary() {
-        int deleted = clearLibrary("log");
-        List<DevLog> logs = devLogMapper.selectList(null);
+    /** 重建日志库：清空当前用户 dev_log_knowledge 分块 → 重放该用户 dev_log（逐条 ingest-log，含标签冗余）。 */
+    public KnowledgeRebuildVO rebuildLogLibrary(Long userId) {
+        int deleted = clearLibrary("log", userId);
+        List<DevLog> logs = devLogMapper.selectList(
+                new LambdaQueryWrapper<DevLog>().eq(DevLog::getUserId, userId));
         int succeeded = 0;
         for (DevLog log : logs) {
-            if (logIngestClient.ingestLog(log.getId(), log.getTitle(), log.getContent(), log.getType(),
+            if (logIngestClient.ingestLog(userId, log.getId(), log.getTitle(), log.getContent(), log.getType(),
                     resolveTagNames(log.getId()), toEpochSecond(log.getCreateTime()))) {
                 succeeded++;
             }
         }
-        log.info("日志库重建完成：清空 {} 块，重放 {}/{} 条成功", deleted, succeeded, logs.size());
+        log.info("日志库重建完成（user_id={}）：清空 {} 块，重放 {}/{} 条成功", userId, deleted, succeeded, logs.size());
         return new KnowledgeRebuildVO("log", deleted, logs.size(), succeeded);
     }
 
-    /** 重建文档库：清空 knowledge_doc → 全量重放 knowledge_file（逐条 ingest-file，复用状态机）。 */
-    public KnowledgeRebuildVO rebuildFileLibrary() {
-        int deleted = clearLibrary("file");
-        List<KnowledgeFile> files = knowledgeFileMapper.selectList(null);
+    /** 重建文档库：清空当前用户 knowledge_doc 分块 → 重放该用户 knowledge_file（逐条 ingest-file，复用状态机）。 */
+    public KnowledgeRebuildVO rebuildFileLibrary(Long userId) {
+        int deleted = clearLibrary("file", userId);
+        List<KnowledgeFile> files = knowledgeFileMapper.selectList(
+                new LambdaQueryWrapper<KnowledgeFile>().eq(KnowledgeFile::getUserId, userId));
         int succeeded = 0;
         for (KnowledgeFile file : files) {
             String absolutePath = localFileStorageService.resolveAbsolutePath(file.getFilePath());
             if (knowledgeIngestAsyncService.ingestFileSync(
-                    file.getId(), absolutePath, file.getFileType(), file.getCategory(), toEpochSecond(file.getCreateTime()))) {
+                    userId, file.getId(), absolutePath, file.getFileType(), file.getCategory(), toEpochSecond(file.getCreateTime()))) {
                 succeeded++;
             }
         }
-        log.info("文档库重建完成：清空 {} 块，重放 {}/{} 条成功", deleted, succeeded, files.size());
+        log.info("文档库重建完成（user_id={}）：清空 {} 块，重放 {}/{} 条成功", userId, deleted, succeeded, files.size());
         return new KnowledgeRebuildVO("file", deleted, files.size(), succeeded);
     }
 
-    /** 调用 Python 清空对应知识库（sourceType ∈ {log, file}），返回清空的分块数。清空失败向上抛，中止重建。 */
-    private int clearLibrary(String sourceType) {
-        JsonNode resp = aiServiceClient.post("/api/ai/knowledge/rebuild/" + sourceType, Map.of())
+    /** 调用 Python 清空对应知识库当前用户分块（sourceType ∈ {log, file}），返回清空的分块数。清空失败向上抛，中止重建。 */
+    private int clearLibrary(String sourceType, Long userId) {
+        JsonNode resp = aiServiceClient.post("/api/ai/knowledge/rebuild/" + sourceType + "?user_id=" + userId, Map.of())
                 .block(CLEAR_TIMEOUT);
         if (resp == null) {
             throw new BusinessException(ResultCode.AI_SERVICE_UNAVAILABLE, "清空知识库失败：AI 服务返回为空");

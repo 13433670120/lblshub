@@ -29,10 +29,11 @@ public class FileIngestClient {
     private final AiServiceClient aiServiceClient;
 
     /** 文档解析入库：POST /api/ai/knowledge/ingest-file，返回 chunk_count；失败抛异常（不吞） */
-    public int ingestFile(Long docId, String absolutePath, String fileType, String category, long timestamp) {
-        // 手动蛇形映射（doc_id / file_path / file_type），与 AiChatRequestMapper 约定一致
+    public int ingestFile(Long userId, Long docId, String absolutePath, String fileType, String category, long timestamp) {
+        // 手动蛇形映射（doc_id / file_path / file_type / user_id），与 AiChatRequestMapper 约定一致
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("doc_id", docId);
+        body.put("user_id", userId);
         body.put("file_path", absolutePath);
         body.put("file_type", fileType);
         body.put("category", category);
@@ -44,10 +45,10 @@ public class FileIngestClient {
         return resp.path("data").path("chunk_count").asInt(0);
     }
 
-    /** 文档删除：DELETE /api/ai/knowledge/file/{docId}；失败仅告警不阻断 */
-    public void deleteFile(Long docId) {
+    /** 文档删除：DELETE /api/ai/knowledge/file/{docId}?user_id={userId}；失败仅告警不阻断 */
+    public void deleteFile(Long userId, Long docId) {
         try {
-            aiServiceClient.delete("/api/ai/knowledge/file/" + docId).block(TIMEOUT);
+            aiServiceClient.delete("/api/ai/knowledge/file/" + docId + "?user_id=" + userId).block(TIMEOUT);
         } catch (Exception e) {
             log.warn("文档 {} 向量库删除失败（不影响文档删除）：{}", docId, e.getMessage());
         }

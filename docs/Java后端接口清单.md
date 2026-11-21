@@ -469,7 +469,7 @@ Base Path：`/api/file`
 
 Base Path：`/api/ai`
 
-AI 网关是 Java 侧对 Python AI 微服务的统一转发入口。Java 只做字段收敛转发、SSE 透传、traceId 传递与对话落库，不实现任何 RAG / 向量检索 / LLM 逻辑（遵守 CLAUDE.md 第 1、2 条）。
+AI 网关是 Java 侧对 Python AI 微服务的统一转发入口。Java 只做字段收敛转发、SSE 透传、traceId 传递与对话落库，不实现任何 RAG / 向量检索 / LLM 逻辑（遵守 CLAUDE.md 第 1、2 条）。所有 AI 请求都会由 Java 从 JWT 解析当前 `userId` 并注入转发请求，Python 侧据此做向量库 userId 隔离（日志库/文档库只检索当前用户数据，报错库全局共享）。
 
 统一入口 `/api/ai/chat` 与 `/api/ai/chat/stream` 按 `chatType` 路由到 5 条链路；不传 `chatType` 时由 Python 侧 LLM 意图分类。5 条链路：`knowledge_qa`（知识问答）/ `summary`（复盘总结）/ `log_generate`（日志生成）/ `code_analysis`（代码分析）/ `api_doc`（接口文档）。
 
@@ -550,8 +550,8 @@ AI 网关是 Java 侧对 Python AI 微服务的统一转发入口。Java 只做�
 ### 8.5 重建知识库索引（自愈入口）
 
 - **POST** `/api/ai/rebuild/{sourceType}`　（需鉴权）
-- 说明：清空并全量重放对应知识库，修复 AI 服务不可用期间的漏增/漏改/漏删。`sourceType` ∈ `log`（日志库）/ `file`（文档库）。同步执行，返回清空分块数、尝试重放条数与成功重放条数。
-- 触发流程：Java 先调 Python 清空接口，再遍历业务库（`dev_log` 或 `knowledge_file`）逐条调 `ingest-log` / `ingest-file` 重放。
+- 说明：清空并全量重放「当前用户」的对应知识库，修复 AI 服务不可用期间的漏增/漏改/漏删。`sourceType` ∈ `log`（日志库）/ `file`（文档库）。当前用户由 JWT 自动解析，只处理该用户数据、不触碰他人数据。同步执行，返回清空分块数、尝试重放条数与成功重放条数。
+- 触发流程：Java 先调 Python 清空接口（带 `user_id`），再遍历业务库（`dev_log` 或 `knowledge_file`）中当前用户的记录逐条调 `ingest-log` / `ingest-file` 重放。
 
 路径参数：
 

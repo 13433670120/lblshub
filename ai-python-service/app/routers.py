@@ -22,7 +22,7 @@ import logging
 from collections.abc import Iterator
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sse_starlette.sse import EventSourceResponse
 
 from app.schemas.chat import (
@@ -78,6 +78,7 @@ def knowledge_qa_endpoint(req: KnowledgeQARequest) -> Result[KnowledgeQAResponse
         category=req.category,
         start_time=req.start_time,
         end_time=req.end_time,
+        user_id=req.user_id,
     )
     return Result.ok(KnowledgeQAResponse(answer=result.answer, citations=result.citations))
 
@@ -91,6 +92,7 @@ def knowledge_qa_stream(req: KnowledgeQARequest) -> EventSourceResponse:
                 category=req.category,
                 start_time=req.start_time,
                 end_time=req.end_time,
+                user_id=req.user_id,
             )
             yield _sse("citations", citations)
             for token in tokens:
@@ -116,6 +118,7 @@ def summary_endpoint(req: SummaryRequest) -> Result[SummaryResponse]:
             start_time=req.start_time,
             end_time=req.end_time,
             focus=req.focus,
+            user_id=req.user_id,
         )
     except ValueError as exc:
         # 时间区间倒置等参数问题 -> HTTP 400 + 统一 Result（与全局校验 handler 对齐）
@@ -143,6 +146,7 @@ def summary_stream(req: SummaryRequest) -> EventSourceResponse:
                 start_time=req.start_time,
                 end_time=req.end_time,
                 focus=req.focus,
+                user_id=req.user_id,
             )
             yield _sse("meta", meta)
             yield _sse("citations", citations)
@@ -256,7 +260,7 @@ def api_doc_stream(req: ApiDocRequest) -> EventSourceResponse:
 @router.post("/knowledge/ingest-log", response_model=Result[IngestResponse])
 def ingest_log_endpoint(req: LogIngestRequest) -> Result[IngestResponse]:
     chunk_count = ingest.ingest_log(
-        req.log_id, req.title, req.content, req.log_type, req.tags, req.timestamp,
+        req.log_id, req.title, req.content, req.log_type, req.tags, req.timestamp, req.user_id,
     )
     return Result.ok(IngestResponse(chunk_count=chunk_count))
 
@@ -265,7 +269,7 @@ def ingest_log_endpoint(req: LogIngestRequest) -> Result[IngestResponse]:
 def ingest_file_endpoint(req: FileIngestRequest) -> Result[IngestResponse]:
     try:
         chunk_count = ingest.ingest_file(
-            req.doc_id, req.file_path, req.file_type, req.category, req.timestamp,
+            req.doc_id, req.file_path, req.file_type, req.category, req.timestamp, req.user_id,
         )
     except ValueError as exc:
         # 文件不存在 / 解析失败 / 无内容 -> HTTP 400 + 统一 Result（不抛 500），
@@ -275,19 +279,26 @@ def ingest_file_endpoint(req: FileIngestRequest) -> Result[IngestResponse]:
 
 
 @router.delete("/knowledge/{source_type}/{source_id}", response_model=Result[None])
-def delete_knowledge_endpoint(source_type: Literal["log", "file"], source_id: int) -> Result[None]:
-    ingest.delete_by_source(source_type, source_id)
+def delete_knowledge_endpoint(
+    source_type: Literal["log", "file"],
+    source_id: int,
+    user_id: int = Query(..., description="用户 id（向量库 userId 隔离维度）"),
+) -> Result[None]:
+    ingest.delete_by_source(source_type, source_id, user_id)
     return Result.ok(None)
 
 
 @router.post("/knowledge/rebuild/{source_type}", response_model=Result[RebuildResponse])
-def rebuild_knowledge_endpoint(source_type: Literal["log", "file"]) -> Result[RebuildResponse]:
+def rebuild_knowledge_endpoint(
+    source_type: Literal["log", "file"],
+    user_id: int = Query(..., description="用户 id（只清空/重放该用户数据）"),
+) -> Result[RebuildResponse]:
     """清空指定知识库并刷新 BM25（重建索引前置步骤，阶段四第 5 轮）。
 
-    真正的全量重放由 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，本接口只清空。
+    真正的全量重放由 Java 逐条调 ``ingest-log`` / ``ingest-file`` 完成，本接口只清空当前用户的分块。
     ``source_type`` ∈ {log, file}：log -> dev_log_knowledge，file -> knowledge_doc。
     """
-    deleted = ingest.clear_source_type(source_type)
+    deleted = ingest.clear_source_type(source_type, user_id)
     return Result.ok(RebuildResponse(deleted_count=deleted))
 
 
@@ -306,6 +317,7 @@ def _chat_state(req: ChatRequest) -> dict:
         category=req.category,
         start_time=req.start_time,
         end_time=req.end_time,
+        user_id=req.user_id,
     )
 
 

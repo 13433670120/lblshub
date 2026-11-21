@@ -74,7 +74,7 @@ public class AiController {
         Long userId = SecurityUtils.getCurrentUserId();
         String traceId = TraceIdUtil.generate();
         ResponseEntity<JsonNode> resp = aiServiceClient.postEntity("/api/ai/chat",
-                AiChatRequestMapper.buildChatBody(dto), traceId).block();
+                AiChatRequestMapper.buildChatBody(dto, userId), traceId).block();
 
         JsonNode body = resp == null ? null : resp.getBody();
         JsonNode data = body == null ? null : body.get("data");
@@ -120,8 +120,8 @@ public class AiController {
     }
 
     @Operation(summary = "重建知识库索引（自愈入口）",
-            description = "清空并全量重放对应知识库：log 重建日志库 dev_log_knowledge，"
-                    + " file 重建文档库 knowledge_doc。从业务库全量重放，修复 AI 服务不可用期间的漏增/漏改/漏删。"
+            description = "清空并全量重放当前用户的对应知识库：log 重建日志库 dev_log_knowledge，"
+                    + " file 重建文档库 knowledge_doc。只处理当前用户数据，修复 AI 服务不可用期间的漏增/漏改/漏删。"
                     + " 同步执行，返回清空分块数与重放条数。")
     @SecurityRequirement(name = Knife4jConfig.SECURITY_SCHEME_NAME)
     @PostMapping("/rebuild/{sourceType}")
@@ -129,9 +129,10 @@ public class AiController {
         if (!"log".equals(sourceType) && !"file".equals(sourceType)) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "sourceType 只能为 log 或 file");
         }
+        Long userId = SecurityUtils.getCurrentUserId();
         KnowledgeRebuildVO vo = "log".equals(sourceType)
-                ? knowledgeRebuildService.rebuildLogLibrary()
-                : knowledgeRebuildService.rebuildFileLibrary();
+                ? knowledgeRebuildService.rebuildLogLibrary(userId)
+                : knowledgeRebuildService.rebuildFileLibrary(userId);
         return Result.success(vo);
     }
 

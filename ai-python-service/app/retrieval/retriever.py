@@ -45,6 +45,7 @@ from app.retrieval.vector_store import (
     FIELD_TAG,
     FIELD_TIMESTAMP,
     FIELD_TYPE,
+    FIELD_USER_ID,
     build_metadata_filter,
     get_doc_vector_store,
     get_vector_store,
@@ -60,6 +61,7 @@ def build_metadata_predicate(
     category: str | None = None,
     start_time: int | None = None,
     end_time: int | None = None,
+    user_id: int | None = None,
 ):
     """构造 ``metadata -> bool`` 的内存过滤谓词，语义与 ChromaDB where 保持一致。
 
@@ -71,6 +73,8 @@ def build_metadata_predicate(
         if log_type and meta.get(FIELD_TYPE) != log_type:
             return False
         if category and meta.get(FIELD_CATEGORY) != category:
+            return False
+        if user_id is not None and meta.get(FIELD_USER_ID) != user_id:
             return False
         ts = meta.get(FIELD_TIMESTAMP)
         if start_time is not None and (ts is None or ts < start_time):
@@ -105,6 +109,7 @@ class HybridRetriever:
         category: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
+        user_id: int | None = None,
         top_k: int | None = None,
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
@@ -132,6 +137,7 @@ class HybridRetriever:
             category=category,
             start_time=start_time,
             end_time=end_time,
+            user_id=user_id,
             top_k=top_k,
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
@@ -150,6 +156,7 @@ class HybridRetriever:
         category: str | None = None,
         start_time: int | None = None,
         end_time: int | None = None,
+        user_id: int | None = None,
         top_k: int | None = None,
         enable_vector: bool | None = None,
         enable_bm25: bool | None = None,
@@ -165,6 +172,7 @@ class HybridRetriever:
             category=category,
             start_time=start_time,
             end_time=end_time,
+            user_id=user_id,
             top_k=top_k,
             enable_vector=enable_vector,
             enable_bm25=enable_bm25,
@@ -202,6 +210,7 @@ class HybridRetriever:
         category: str | None,
         start_time: int | None,
         end_time: int | None,
+        user_id: int | None,
         top_k: int | None,
         enable_vector: bool | None,
         enable_bm25: bool | None,
@@ -220,11 +229,11 @@ class HybridRetriever:
         # ChromaDB 的 where 过滤（向量路）+ 内存谓词（BM25 路），语义一致
         where = build_metadata_filter(
             tags=tags, log_type=log_type, category=category,
-            start_time=start_time, end_time=end_time,
+            start_time=start_time, end_time=end_time, user_id=user_id,
         )
         predicate = build_metadata_predicate(
             tags=tags, log_type=log_type, category=category,
-            start_time=start_time, end_time=end_time,
+            start_time=start_time, end_time=end_time, user_id=user_id,
         )
 
         ranked_lists: list[list[dict]] = []

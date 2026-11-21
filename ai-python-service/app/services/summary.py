@@ -68,6 +68,7 @@ def _retrieve(
     start_time: int | None,
     end_time: int | None,
     focus: str | None,
+    user_id: int | None,
 ) -> tuple[int, int, list[dict]]:
     """复盘检索：按时间范围召回，关闭重排、放宽 top_k 追求覆盖面。
 
@@ -85,6 +86,7 @@ def _retrieve(
         log_type=log_type,
         start_time=start,
         end_time=end,
+        user_id=user_id,
         enable_rerank=False,
         top_k=cfg.summary_top_k,
     )
@@ -118,8 +120,11 @@ def _key(
     start_time: int | None,
     end_time: int | None,
     focus: str | None,
+    user_id: int | None,
 ) -> str:
-    """构造缓存 key：周期 / 关注点 / 检索过滤 + 配置指纹。
+    """构造缓存 key：用户 / 周期 / 关注点 / 检索过滤 + 配置指纹。
+
+    user_id 必须纳入 key：否则不同用户相同复盘条件会命中同一缓存，跨用户数据串味。
 
     注意：start_time / end_time 为 None 时（按 period 推算「近 N 天」），key 中该字段为 null，
     两个未显式传时间的「周复盘」请求因此得到相同 key、命中同一缓存，TTL 内返回同一时间窗口的结果——
@@ -132,6 +137,7 @@ def _key(
         "log_type": log_type,
         "start_time": start_time,
         "end_time": end_time,
+        "user_id": user_id,
     })
 
 
@@ -143,16 +149,17 @@ def summarize(
     start_time: int | None = None,
     end_time: int | None = None,
     focus: str | None = None,
+    user_id: int | None = None,
 ) -> SummaryResult:
     """非流式复盘总结，返回 summary + 时间范围 + citations。
 
     结果走 Redis 缓存；LLM 超时 / 报错时降级返回检索到的日志片段（不抛 500）。
     """
     cache = result_cache.get_result_cache()
-    key = _key(period, tags, log_type, start_time, end_time, focus)
+    key = _key(period, tags, log_type, start_time, end_time, focus, user_id)
 
     def compute() -> SummaryResult:
-        start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus)
+        start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus, user_id)
         text = fallback.call_llm("summary", build_messages(period, start, end, docs, focus), retrieval_docs=docs)
         return SummaryResult(
             summary=text,
@@ -174,6 +181,7 @@ def stream_summary(
     start_time: int | None = None,
     end_time: int | None = None,
     focus: str | None = None,
+    user_id: int | None = None,
 ) -> tuple[list[dict], object, dict]:
     """流式复盘：返回 ``(citations, token 迭代器, meta)``。
 
@@ -181,7 +189,7 @@ def stream_summary(
     供上层在流式开始前下发，弥补流式下无法从 JSON 响应读取时间范围的缺口。
     token 迭代器套流式降级：流中断补提示，不抛 error。
     """
-    start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus)
+    start, end, docs = _retrieve(period, tags, log_type, start_time, end_time, focus, user_id)
     citations = to_citations(docs)
     tokens = fallback.stream_with_fallback(
         "summary", get_llm_client().stream_chat(build_messages(period, start, end, docs, focus))
