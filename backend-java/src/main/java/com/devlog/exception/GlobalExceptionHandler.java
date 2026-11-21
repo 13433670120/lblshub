@@ -5,6 +5,7 @@ import com.devlog.common.ResultCode;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -25,6 +26,13 @@ public class GlobalExceptionHandler {
     public Result<Void> handleBusinessException(BusinessException e) {
         log.warn("业务异常：{}", e.getMessage());
         return Result.fail(e.getCode(), e.getMessage());
+    }
+
+    /** @RequestBody 反序列化失败（JSON 格式错误 / 编码错误 / 字段类型不匹配） */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public Result<Void> handleHttpMessageNotReadable(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败：{}", e.getMessage());
+        return Result.fail(ResultCode.PARAM_ERROR.getCode(), "请求体格式不正确");
     }
 
     /** @RequestBody + @Valid 校验失败 */
