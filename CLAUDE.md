@@ -160,7 +160,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 - 阶段一：脚手架搭建 & 基础配置初始化 ✅ 已完成
 - 阶段二：Java 传统 CRUD 业务 ✅ 已完成（27 个接口，见 docs/Java后端接口清单.md）
 - 阶段三：Python AI 微服务开发（企业级检索主线）✅ 已完成（5 条链路 + RAGAS 评估 + 工程治理，接口见 docs/PythonAI接口清单.md）
-- 阶段四：跨服务联调（Java WebClient ↔ Python）🟡 进行中（规划见 TargetMDDirectory/stage/stage-4.md）
+- 阶段四：跨服务联调（Java WebClient ↔ Python）✅ 已完成（规划见 TargetMDDirectory/stage/stage-4.md）
 - 阶段五：前端页面开发 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-5.md）
 - 阶段六：Docker 容器化部署 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-6.md）
 
@@ -171,7 +171,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
    - 2.3 LangGraph 意图路由（5 条功能链路）
    - 2.4 RAGAS 评估调优闭环（评测集 + 指标对比表）
    - 2.5 工程治理：可观测（traceId）+ 配置化（先）→ Redis 缓存 + 降级（后）
-2. 跨服务联调（阶段四）🟡 进行中：
+2. 跨服务联调（阶段四）✅ 已完成：
 3. 前端页面开发（阶段五；传统 CRUD 页面只依赖阶段二接口，可在阶段三期间并行开发）
 4. 项目优化与文档完善
 5. Docker 容器化部署（阶段六，docker-compose 一键编排 PostgreSQL + Redis + 三端，见 stage-6.md）
