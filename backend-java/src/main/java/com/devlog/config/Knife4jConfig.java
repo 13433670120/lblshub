@@ -25,7 +25,7 @@ public class Knife4jConfig {
     public OpenAPI openAPI() {
         return new OpenAPI()
                 .info(new Info()
-                        .title("AI 日志管理平台 - 后端业务接口")
+                        .title("个人工作日志与文档管理平台 - 后端业务接口")
                         .description("面向开发者的 AI 赋能式个人工作管理平台，Java 业务服务接口文档。\n"
                                 + "鉴权方式：登录/注册免鉴权，其余接口需在右上角 Authorize 填入登录返回的 token。")
                         .version("1.0.0")

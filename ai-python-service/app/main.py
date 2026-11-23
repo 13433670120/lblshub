@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title="AI Python Service",
-        description="AI 日志管理平台 - AI 微服务（RAG 检索 + LLM 生成）",
+        description="个人工作日志与文档管理平台 - AI 微服务（RAG 检索 + LLM 生成）",
         version="0.3.0",
     )
 

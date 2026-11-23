@@ -103,7 +103,7 @@ async function handleRegister() {
 <template>
   <div class="login-page">
     <el-card class="login-card">
-      <h2 class="title">AI 日志管理平台</h2>
+      <h2 class="title">个人工作日志与文档管理平台</h2>
 
       <el-tabs v-model="activeTab" stretch>
         <!-- 登录 -->

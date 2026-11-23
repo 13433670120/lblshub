@@ -53,7 +53,7 @@ async function handleLogout() {
   <el-container class="layout">
     <!-- 左侧导航 -->
     <el-aside width="220px" class="aside">
-      <div class="logo">AI 日志管理平台</div>
+      <div class="logo">个人工作日志与文档管理平台</div>
       <el-menu :default-active="activeMenu" router class="menu" background-color="#001529" text-color="#bfcbd9" active-text-color="#409eff">
         <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
           <el-icon><component :is="item.icon" /></el-icon>

@@ -15,7 +15,7 @@
     <artifactId>backend-java</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <name>backend-java</name>
-    <description>AI 日志管理平台 - 后端业务服务</description>
+    <description>个人工作日志与文档管理平台 - 后端业务服务</description>
 
     <properties>
         <!-- 项目目标 Java 版本固定为 17；本机用 JDK 21 编译时 Maven 会自动以 release 17 产出 17 字节码 -->
