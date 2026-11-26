@@ -32,3 +32,28 @@ export interface PageResult<T> {
   pageSize: number
   pages: number
 }
+
+/** 标签（纯标签表，「分类」由 dev_log.type 承担） */
+export interface Tag {
+  id: number
+  name: string
+  createTime: string
+}
+
+/** 日志类型：学习 / 开发 / 问题 */
+export type LogType = '学习' | '开发' | '问题'
+
+/** 发布状态：DRAFT 草稿 / PUBLISHED 已发布 */
+export type LogStatus = 'DRAFT' | 'PUBLISHED'
+
+/** 开发日志（含关联标签列表） */
+export interface DevLog {
+  id: number
+  title: string
+  content: string
+  type: LogType
+  status: LogStatus
+  createTime: string
+  updateTime: string
+  tags: Tag[]
+}
