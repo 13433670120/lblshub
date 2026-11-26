@@ -75,3 +75,46 @@ export interface KnowledgeFile {
   createTime: string
   updateTime: string
 }
+
+/** AI 会话（对话历史按会话聚合） */
+export interface Session {
+  id: number
+  title: string | null
+  createTime: string
+  updateTime: string
+}
+
+/** AI 对话记录（含 traceId + 可观测字段） */
+export interface AiChatRecord {
+  id: number
+  sessionId: number
+  query: string
+  answer: string | null
+  chatType: string | null
+  docId: number | null
+  traceId: string | null
+  traceInfo: string | null
+  createTime: string
+  updateTime: string
+}
+
+/** AI 链路类型（Java 网关英文枚举，与 Python chat_type 一致） */
+export type ChatType = 'knowledge_qa' | 'summary' | 'log_generate' | 'code_analysis' | 'api_doc'
+
+/** 引用溯源（检索类回答的 citation） */
+export interface Citation {
+  id: string
+  content: string
+  score: number | null
+  source: string
+  metadata: Record<string, unknown>
+}
+
+/** SSE trace 事件：全链路可观测（耗时 / token 用量 / 各阶段） */
+export interface TraceInfo {
+  trace_id?: string
+  chat_type?: string
+  duration_ms?: number
+  tokens?: { prompt?: number; completion?: number; total?: number }
+  stages?: Array<{ name?: string; duration_ms?: number; recall_count?: number; model?: string }>
+}
