@@ -14,6 +14,7 @@ import {
 import { pageTag } from '@/api/tag'
 import { formatDate, formatDateTime } from '@/utils/datetime'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import { useLogDraftStore } from '@/stores/logDraft'
 import type { DevLog, Tag } from '@/types'
 
 // ---------- 常量 ----------
@@ -280,7 +281,6 @@ async function handleDelete(row: DevLog) {
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref<DevLog | null>(null)
-
 async function openDetail(row: DevLog) {
   detailVisible.value = true
   detailLoading.value = true
@@ -324,6 +324,12 @@ function excerpt(content: string, len = 60): string {
 onMounted(() => {
   loadTable()
   searchTags('')
+  // AI 工具页「一键回填」：有未消费的生成日志草稿时，打开新增弹窗并回填 content（title/type 仍需手填）
+  const logDraftStore = useLogDraftStore()
+  if (logDraftStore.pending) {
+    openCreate()
+    form.content = logDraftStore.consume()
+  }
 })
 </script>
 

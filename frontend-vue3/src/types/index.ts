@@ -118,3 +118,54 @@ export interface TraceInfo {
   tokens?: { prompt?: number; completion?: number; total?: number }
   stages?: Array<{ name?: string; duration_ms?: number; recall_count?: number; model?: string }>
 }
+
+/** AI 同步响应 data（POST /api/ai/chat，snake_case，与 Java 网关 / Python 归一化结构一致） */
+export interface AiChatResponse {
+  chat_type: string | null
+  content: string
+  citations: Citation[] | null
+  meta: Record<string, unknown> | null
+  related_errors: RelatedError[] | null
+}
+
+/** 历史同类报错（代码分析 related_errors 元素；count 为累计出现次数，体现「自增强报错知识库」） */
+export interface RelatedError {
+  error_type: string
+  fingerprint: string
+  count: number
+  root_cause: string
+  solution: string
+  score?: number | null
+}
+
+/** 代码分析 meta（SSE meta 事件 / 同步响应 meta，供「确认归档」使用） */
+export interface CodeAnalysisMeta {
+  error_type?: string
+  fingerprint?: string
+  root_cause?: string
+  solution?: string
+}
+
+/** 代码分析确认归档请求体（camelCase，Java 侧 CodeArchiveDTO 自然接收驼峰） */
+export interface CodeArchivePayload {
+  code: string
+  errorType?: string
+  fingerprint?: string
+  rootCause?: string
+  solution?: string
+}
+
+/** 代码分析归档结果（snake_case，count 为归并后的累计次数） */
+export interface CodeArchiveResult {
+  fingerprint: string
+  error_type: string
+  count: number
+  root_cause: string
+  solution: string
+}
+
+/** 高频错误统计元素（GET /api/ai/code-analysis/stats） */
+export interface ErrorStat {
+  error_type: string
+  count: number
+}

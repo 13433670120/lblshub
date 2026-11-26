@@ -1,6 +1,7 @@
 import { ElMessage } from 'element-plus'
 import router from '@/router'
-import type { ChatType } from '@/types'
+import request from './request'
+import type { AiChatResponse, ChatType } from '@/types'
 
 // AI 网关统一入口（对应 backend-java：/api/ai/chat 与 /api/ai/chat/stream）。
 // 流式接口返回 text/event-stream，EventSource 仅支持 GET，必须用 fetch 流式读取 + 手动解析 SSE 行。
@@ -56,6 +57,20 @@ async function extractErrorMessage(resp: Response): Promise<string> {
   } catch {
     return text || `请求失败（HTTP ${resp.status}）`
   }
+}
+
+/**
+ * 同步调用 AI 网关（POST /api/ai/chat），返回归一化结果（含 content/citations/meta/related_errors）。
+ * 用于需要完整结果回填/复制的生成类链路（log_generate/api_doc）与复盘总结（summary）。
+ * 走 axios 拦截器（统一注入 token + 解包 Result），无流式需求。
+ *
+ * 请求示例：{ chatType: 'log_generate', description: '今天写了用户登录接口，联调通过' }
+ * 响应示例：{ chat_type: 'log_generate', content: '## 工作内容\n…', citations: null, meta: {}, related_errors: [] }
+ */
+export async function chatAi(body: AiChatRequestBody): Promise<AiChatResponse> {
+  // 生成类链路（log_generate/api_doc/summary）LLM 生成较慢，放宽 axios 默认 30s 超时到 2 分钟；
+  // 流式 code_analysis/knowledge_qa 走裸 fetch，不受 axios timeout 限制。
+  return request.post<AiChatResponse>('/ai/chat', body, { timeout: 120000 })
 }
 
 /**
