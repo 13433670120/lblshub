@@ -161,7 +161,7 @@ AI 模块差异化定位：不是简单调用 LLM API，而是落地两条区别
 - 阶段二：Java 传统 CRUD 业务 ✅ 已完成（27 个接口，见 docs/Java后端接口清单.md）
 - 阶段三：Python AI 微服务开发（企业级检索主线）✅ 已完成（5 条链路 + RAGAS 评估 + 工程治理，接口见 docs/PythonAI接口清单.md）
 - 阶段四：跨服务联调（Java WebClient ↔ Python）✅ 已完成（规划见 TargetMDDirectory/stage/stage-4.md）
-- 阶段五：前端页面开发 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-5.md）
+- 阶段五：前端页面开发 ✅ 已完成（规划见 TargetMDDirectory/stage/stage-5.md）
 - 阶段六：Docker 容器化部署 ⬜ 待开始（规划见 TargetMDDirectory/stage/stage-6.md）
 
 后续开发顺序：
