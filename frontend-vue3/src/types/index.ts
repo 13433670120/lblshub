@@ -57,3 +57,21 @@ export interface DevLog {
   updateTime: string
   tags: Tag[]
 }
+
+/** 文档解析状态：PENDING 待解析 / PARSING 解析中 / DONE 已完成 / FAILED 失败 */
+export type FileStatus = 'PENDING' | 'PARSING' | 'DONE' | 'FAILED'
+
+/** 知识库文档（文件上传后自动落库，含解析状态/分块数/分类等元数据） */
+export interface KnowledgeFile {
+  id: number
+  fileName: string
+  filePath: string | null
+  fileType: string
+  fileSize: number
+  status: FileStatus
+  chunkCount: number
+  errMsg: string | null
+  category: string | null
+  createTime: string
+  updateTime: string
+}
