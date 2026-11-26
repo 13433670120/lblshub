@@ -21,9 +21,10 @@ target/
 .factorypath
 .flattened-pom.xml
 
-# Spring 配置：忽略各环境 profile（含密钥），仅保留基础 application.yml
+# Spring 配置：忽略各环境 profile（含密钥），仅保留基础 application.yml 与 example 模板
 application-*.yml
 !application.yml
+!application-*.example.yml
 
 # 文件上传目录（本地存储，勿提交）
 upload/

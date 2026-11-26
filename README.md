@@ -109,8 +109,9 @@ uvicorn app.main:app --reload
 
 ```bash
 cd backend-java
-# 编辑 src/main/resources/application-dev.yml：
-#   配置数据库连接（DB_PASSWORD 环境变量）、JWT 密钥
+# 首次运行先复制配置模板（application-dev.yml 含敏感信息、已被 .gitignore 忽略，clone 后不存在）
+cp src/main/resources/application-dev.example.yml src/main/resources/application-dev.yml
+# 编辑 application-dev.yml：配置数据库连接（密码走环境变量 DB_PASSWORD）、JWT 密钥
 mvn spring-boot:run
 ```
 
@@ -155,13 +156,13 @@ npm run dev
 
 ## 接口文档
 
-- Java 后端共 32 个接口，完整清单见 [docs/Java后端接口清单.md](docs/Java后端接口清单.md)。
+- Java 后端共 32 个接口（阶段二 CRUD 27 个 + 阶段四 AI 网关 5 个），完整清单见 [docs/Java后端接口清单.md](docs/Java后端接口清单.md)。
 - Python AI 服务接口清单见 [docs/PythonAI接口清单.md](docs/PythonAI接口清单.md)。
 
 ## 项目阶段进度
 
 - 阶段一：脚手架搭建 & 基础配置 ✅
-- 阶段二：Java 传统 CRUD 业务（27 接口）✅
+- 阶段二：Java 传统 CRUD 业务（27 个 CRUD 接口）✅
 - 阶段三：Python AI 微服务（5 条链路 + RAGAS 评估 + 工程治理）✅
 - 阶段四：跨服务联调（Java WebClient ↔ Python）✅
 - 阶段五：前端页面开发 ✅
@@ -174,3 +175,7 @@ npm run dev
 - 前端代码全部位于 frontend-vue3。
 - 敏感信息（数据库密码、LLM 密钥）放 `.env` / `application-dev.yml`，禁止提交 git。
 - Embedding / Rerank 本地部署只做推理，禁止训练 / 微调；检索调优以 RAGAS 评测指标为依据。
+
+## License
+
+[MIT](LICENSE)

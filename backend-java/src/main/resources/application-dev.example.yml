@@ -1,0 +1,40 @@
+# =============================================================================
+# application-dev.example.yml —— 本地开发配置模板（占位符版，可提交 Git）
+#
+# 使用方式（clone 后首次启动前执行）：
+#   cp src/main/resources/application-dev.example.yml src/main/resources/application-dev.yml
+#   然后编辑 application-dev.yml，填入你自己的数据库 / JWT 配置。
+#
+# 注意：application-dev.yml 含敏感信息，已被 .gitignore 忽略，禁止提交；
+#       本模板（*.example.yml）会被 Git 跟踪，用于给 clone 者一个可复制的起点。
+# =============================================================================
+
+spring:
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5432/dev_log
+    username: postgres
+    # 数据库密码通过环境变量 DB_PASSWORD 注入，不要写进文件。
+    # 本地启动前先设置：set DB_PASSWORD=你的密码（Windows）/ export DB_PASSWORD=你的密码（Linux/macOS）
+    password: ${DB_PASSWORD}
+
+# JWT 配置（密钥为敏感信息，勿提交；生产环境用足够长随机串）
+jwt:
+  # TODO: 替换为随机密钥（≥32 字节），可用 `openssl rand -base64 48` 生成
+  secret: change_me_jwt_secret_please_replace
+  expiration: 86400000                          # 过期时间（毫秒），默认 1 天
+
+mybatis-plus:
+  configuration:
+    # 开发期打印 SQL，生产移除
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 下划线转驼峰：数据库列名 snake_case → 实体字段 camelCase
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      # 主键自增（由数据库维护，实体无需手动赋值）
+      id-type: auto
+      # 逻辑删除：所有实体继承 BaseEntity，统一用 deleted 字段标记
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
