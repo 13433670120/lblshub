@@ -29,14 +29,22 @@
 
 ## 技术要点（面试可讲点）
 
-- SSE 流式对话：`fetch` 流式读取或 EventSource，逐字渲染 AI 回复
-- 代码高亮 + Markdown 渲染：AI 回复里的代码块高亮、表格/列表正确渲染
+- SSE 流式对话：`fetch` 流式读取（POST 接口，EventSource 仅支持 GET，不可用），逐字渲染 AI 回复
+- 代码高亮 + Markdown 渲染：AI 回复里的代码块高亮、表格/列表正确渲染；渲染前 DOMPurify 消毒防 XSS
 - 路由守卫 + token 持久化：未登录跳登录，刷新不丢登录态
 - Axios 拦截器：统一注入 token、统一解包返回体、统一错误提示
 
 ## 开发顺序
 
 工程底座（路由/Pinia/Axios/布局/登录）→ 日志 + 标签 → 知识库文档 → AI 对话（SSE）→ AI 生成类 + 收尾
+
+## 联调字段与协议约定（第 4/5 轮 AI 页面必读）
+
+- **请求体走 Java 网关 DTO，字段是 camelCase**：`chatType` / `logType` / `sessionId` / `startTime` / `endTime` / `category` / `period` / `focus` / `tags`
+- **同步响应 `data` 是 snake_case**：`chat_type` / `content` / `citations` / `meta` / `related_errors`（`citations` 元素 `{id, content, score, source, metadata}`；`meta` 代码分析时含 `error_type/fingerprint/root_cause/solution`，复盘时含 `period/start_time/end_time/focus`）
+- **流式接口为 `POST /api/ai/chat/stream`**，返回 `text/event-stream`，事件顺序：`meta` / `related_errors` / `citations`（非 delta 事件先到，需先存下来）→ 若干 `delta`（`{content}` 增量）→ `trace` → `done`，异常时 `error`。EventSource 仅支持 GET，不能用；须用 fetch 流式读取 + 手动解析 SSE 行。
+- AI 回复经 Markdown 渲染后输出为 HTML，渲染前必须 DOMPurify 消毒（防 AI 输出注入脚本）。
+- 生成类/检索类复用统一入口 `/api/ai/chat`（同步）与 `/api/ai/chat/stream`（流式），用 `chatType` 区分，不另造接口。
 
 ---
 
@@ -84,6 +92,9 @@
 
 - 分页、筛选字段与后端接口对齐（type / tagId / startTime / endTime）
 - 内容编辑先走「textarea + 预览」轻量方案，暂不引入重富文本编辑器（遵守最小可用优先）
+- 时间线视图按日期分组与「每页 10 条」分页会冲突（一天可能跨页切断）：时间线用较大 pageSize 或「加载更多」，表格视图才用分页
+- 标签多选走 `el-select` 的 remote 搜索（标签接口分页，按 name 模糊查），不一次性全量拉
+- 筛选/搜索加 debounce，列表有 loading 与 empty 状态
 
 验证：
 
@@ -107,7 +118,9 @@
 要求：
 
 - 文件上传类型/大小校验与后端一致（pdf/docx/md/txt，10MB 内）
-- 分类字段可编辑，作为检索元数据过滤依据
+- 分类字段在上传时设定、之后只读：后端无「更新 category」接口，且 category 已烧入向量 metadata，改库不改向量库会导致知识问答按 category 过滤不一致
+- `el-upload` 默认 action 走组件自身 XHR、不经过 axios 拦截器，必须显式带 token（`:headers` 注入 `Authorization: Bearer <token>`，或用 `:http-request` 走封装的 axios），否则上传 401
+- 解析状态轮询只针对 PENDING/PARSING 的条目，DONE/FAILED 即停，避免无限轮询
 
 验证：
 
@@ -122,26 +135,29 @@
 
 需要完成：
 
-1. 会话列表页：左侧会话列表（新建、切换、删除）
-2. 对话界面：消息列表（用户/AI 气泡）+ 输入框 + 发送
-3. SSE 流式接收：fetch 流式读取，逐字/逐块渲染 AI 回复
-4. Markdown 渲染 + 代码高亮：AI 回复用 Markdown 渲染，代码块高亮 + 复制按钮
-5. 引用溯源展示：检索类回答展示引用文档来源（可跳转文档）
+1. 会话列表页：左侧会话列表（新建、切换、删除）；新建会话先 `POST /api/session`（标题可空）拿 sessionId，发送首条消息后由后端按 query 截断填充标题，前端需重新拉会话列表刷新标题
+2. 对话界面：消息列表（用户/AI 气泡）+ 输入框 + 发送 + 「停止生成」按钮（AbortController 中止流）
+3. SSE 流式接收：fetch 流式读取并手动解析 SSE 行（事件协议见「联调字段与协议约定」），逐字/逐块渲染；非 delta 事件（meta/related_errors/citations/trace）先存下来，delta 追加进当前消息
+4. Markdown 渲染 + 代码高亮：AI 回复用 Markdown 渲染（marked/markdown-it），渲染前 DOMPurify 消毒，代码块高亮 + 复制按钮
+5. 引用溯源展示：检索类回答内联展开引用（citation 的 content + score + source），不做跳转（citation.id 是 chunk id、无对应文档详情页）
 6. 对话历史加载：切换会话按时间正序加载历史（`GET /api/ai-chat-record/session/{sessionId}`）
-7. package.json 补充：marked（或 markdown-it）、highlight.js（或 shiki）
+7. package.json 补充：marked（或 markdown-it）、highlight.js（或 shiki）、dompurify
 
 要求：
 
-- 流式体验顺滑，逐字/逐块渲染，不整段卡顿
-- Markdown 表格/列表/代码块渲染正确，代码可一键复制
-- 会话新建/切换/删除走通，历史正确加载
+- 流式体验顺滑，逐字/逐块渲染，不整段卡顿；渲染过程中自动滚动到底部
+- 对话页主链路为 knowledge_qa（显式传 chatType=knowledge_qa，可选 category 过滤）；生成/复盘/分析等非对话型链路归第 5 轮 AI 工具页
+- Markdown 表格/列表/代码块渲染正确，代码可一键复制；渲染前 DOMPurify 消毒防 XSS
+- 会话新建/切换/删除走通，历史正确加载；新建会话标题由后端首条 query 填充，前端重拉列表刷新
+- AI 服务超时/降级返回兜底提示时，前端友好展示（不渲染成报错）
 
 验证：
 
 - 发送问题，AI 逐字流式回复
 - 代码块高亮、Markdown 正常渲染
-- 检索类问题展示引用来源
+- 检索类问题内联展示引用来源
 - 切换会话加载对应历史
+- 点「停止生成」能中止流式输出
 
 ---
 
@@ -151,20 +167,23 @@
 
 需要完成：
 
-1. AI 日志生成页：输入工作描述 → 生成结构化日志（可一键回填到日志新增表单）
-2. AI 代码分析页：粘贴报错/代码 → 展示分析结果（原因/定位/方案/规避）+ 历史同类报错 related_errors（含高频次数）+ 「确认归档」按钮（调 /archive）+ 高频统计 stats
+1. AI 日志生成页：输入工作描述 → 生成结构化日志（一键回填到日志新增表单；生成物为 markdown，只回填 content，title/type 仍需手填）
+2. AI 代码分析页：粘贴报错/代码 → 展示分析结果（原因/定位/方案/规避）+ 历史同类报错 related_errors（含高频次数）+ 「确认归档」按钮（调 /archive，入参 error_type/fingerprint/root_cause/solution 取自 meta/SSE meta 事件）+ 高频统计 stats
 3. AI 接口文档生成页：粘贴接口代码/描述 → 展示生成的标准接口文档
-4. 复盘总结入口：独立页或对话界面内按时间范围触发
+4. 复盘总结入口：并入「AI 工具」页作为一个工具卡（period/focus/logType 表单），不单设页面
 5. 收尾：全页面自测、体验打磨、README 补充前端启动说明
 
 要求：
 
-- 生成类页面复用 AI 网关接口（chatType 区分），不另造接口
-- 日志生成结果可一键回填到日志表单，体现「AI 赋能业务」闭环
+- 生成类页面复用 AI 网关接口（chatType 区分），不另造接口；字段名遵循「联调字段与协议约定」（请求 camelCase、响应 snake_case）
+- 日志生成结果可一键回填到日志表单（回填 content），体现「AI 赋能业务」闭环
+- 日志生成 / 接口文档用同步 `/api/ai/chat`（需完整结果回填/复制）；代码分析用流式 `/api/ai/chat/stream`（分析较慢，流式体验好）
 
 验证：
 
-- 三类生成功能各测一遍，结果正确展示
+- 三类生成功能各测一遍，结果正确展示；代码分析「确认归档」后 stats 次数 +1
+- 复盘总结在 AI 工具页按 week/month 触发，结果正确展示
+- 日志生成一键回填到日志表单（content 已填充）
 - 全站页面走通无报错，前后端数据一致
 
 ---
