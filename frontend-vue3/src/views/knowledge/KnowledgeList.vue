@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
+import { ElMessage, ElMessageBox, type UploadFile, type UploadInstance, type UploadRequestOptions } from 'element-plus'
 import { Refresh, Upload, UploadFilled } from '@element-plus/icons-vue'
 import {
   deleteKnowledgeFile,
@@ -106,9 +106,35 @@ function handleSizeChange(s: number) {
 const uploadVisible = ref(false)
 const uploading = ref(false)
 const uploadForm = reactive({ category: '' })
+// 关闭自动上传：选完文件先存到列表里展示，用户点「确认上传」再真正走 handleUpload
+const uploadRef = ref<UploadInstance>()
+// uploadFiles 不是 UploadInstance 暴露的字段，用 on-change / on-remove 手动维护「是否已选择文件」
+const hasFile = ref(false)
+
+function onFileChange(_file: UploadFile, files: UploadFile[]) {
+  hasFile.value = files.length > 0
+}
+
+function onFileRemove(_file: UploadFile, files: UploadFile[]) {
+  hasFile.value = files.length > 0
+}
+
+function handleExceed() {
+  ElMessage.warning('一次只能上传一个文件')
+}
+
+function handleConfirmUpload() {
+  if (!hasFile.value) {
+    ElMessage.warning('请先选择文件')
+    return
+  }
+  // 触发 el-upload 对 status==='ready' 的文件执行 http-request（即 handleUpload）
+  uploadRef.value?.submit()
+}
 
 function openUpload() {
   uploadForm.category = ''
+  hasFile.value = false
   uploadVisible.value = true
 }
 
@@ -256,7 +282,7 @@ onUnmounted(stopPolling)
       @size-change="handleSizeChange"
     />
 
-    <el-dialog v-model="uploadVisible" title="上传文档" width="540px" :close-on-click-modal="false">
+    <el-dialog v-model="uploadVisible" title="上传文档" width="540px" :close-on-click-modal="false" destroy-on-close>
       <el-form label-width="70px">
         <el-form-item label="分类">
           <el-input
@@ -268,22 +294,32 @@ onUnmounted(stopPolling)
         </el-form-item>
         <el-form-item label="文件">
           <el-upload
+            ref="uploadRef"
             drag
             class="upload-area"
             :http-request="handleUpload"
             :before-upload="beforeUpload"
-            :show-file-list="false"
+            :auto-upload="false"
+            :limit="1"
+            :show-file-list="true"
             :disabled="uploading"
             accept=".pdf,.docx,.md,.txt"
+            :on-change="onFileChange"
+            :on-remove="onFileRemove"
+            :on-exceed="handleExceed"
           >
             <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
-            <div class="el-upload__text">将文件拖到此处，或<em>点击上传</em></div>
+            <div class="el-upload__text">将文件拖到此处，或<em>点击选择</em></div>
             <template #tip>
-              <div class="el-upload__tip">仅支持 pdf / docx / md / txt，单个文件不超过 10MB；上传后自动解析入库</div>
+              <div class="el-upload__tip">仅支持 pdf / docx / md / txt，单个文件不超过 10MB；选择后点击「确认上传」开始解析</div>
             </template>
           </el-upload>
         </el-form-item>
       </el-form>
+      <template #footer>
+        <el-button @click="uploadVisible = false">取消</el-button>
+        <el-button type="primary" :loading="uploading" :disabled="!hasFile" @click="handleConfirmUpload">确认上传</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
